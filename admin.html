@@ -726,6 +726,7 @@
   </style>
   <link rel="stylesheet" href="assets/css/admin-emails.css" />
   <link rel="stylesheet" href="assets/css/admin-events.css" />
+  <link rel="stylesheet" href="assets/css/admin-backup.css" />
 </head>
 <body>
 
@@ -783,6 +784,13 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
             <span>Sự kiện</span>
             <span class="badge" id="sideEventCount">0</span>
+          </button>
+
+          <!-- Button 4: Sao lưu & Khôi phục -->
+          <button type="button" class="crm-nav-item" id="tabBackupBtn" data-tab="backup" role="tab" aria-selected="false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>Sao lưu &amp; Khôi phục</span>
+            <span class="badge" id="sideBackupCount">0</span>
           </button>
         </div>
       </div>
@@ -1423,6 +1431,156 @@
         </div></div>
       </section>
 
+      <!-- ====================================================================
+           TAB 4: SAO LƯU & KHÔI PHỤC
+           ==================================================================== -->
+      <section class="tab-pane" id="paneBackup" hidden>
+        <div class="crm-kpi-grid">
+          <div class="crm-kpi-card">
+            <div class="crm-kpi-icon teal">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+            </div>
+            <div class="crm-kpi-data">
+              <div class="val" id="bkKpiContent">0</div>
+              <div class="lbl">Tài liệu &amp; Sản phẩm HV</div>
+            </div>
+          </div>
+          <div class="crm-kpi-card">
+            <div class="crm-kpi-icon orange">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+            </div>
+            <div class="crm-kpi-data">
+              <div class="val" id="bkKpiEvents">0 / 0</div>
+              <div class="lbl">Sự kiện / Short Links</div>
+            </div>
+          </div>
+          <div class="crm-kpi-card">
+            <div class="crm-kpi-icon blue">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+            </div>
+            <div class="crm-kpi-data">
+              <div class="val" id="bkKpiFiles">0</div>
+              <div class="lbl">File tài nguyên trong kho</div>
+            </div>
+          </div>
+          <div class="crm-kpi-card">
+            <div class="crm-kpi-icon purple">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+            </div>
+            <div class="crm-kpi-data">
+              <div class="val" id="bkKpiSize">0 B</div>
+              <div class="lbl">Tổng dung lượng lưu trữ</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bk-stack">
+          <!-- Card 1: Export -->
+          <div class="crm-card">
+            <div class="crm-card-head">
+              <h2>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span>1 · Xuất bản sao lưu toàn hệ thống (Export Backup)</span>
+              </h2>
+              <span class="bk-tag" id="bkLastTime">Chưa backup gần đây</span>
+            </div>
+            <p class="bk-lead">
+              Đóng gói toàn bộ dữ liệu quản trị trên <code>/admin</code> thành 1 file <strong>.ZIP</strong> duy nhất gồm: <code>backup.json</code> (Thư viện Tài liệu AI, Sản phẩm học viên, Sự kiện, Short Links, cấu hình Email &amp; Khảo sát, logs đăng ký/gửi mail/opt-out) và <strong>toàn bộ file tài nguyên</strong> đã upload trong <code>storage/</code> (<code>files/</code>, <code>covers/</code>, <code>showcases/</code>, <code>events/</code>, <code>email-images/</code>). <em>Bài viết Blog sử dụng WordPress headless nên không nằm trong gói này.</em>
+            </p>
+            <div class="bk-actions">
+              <button type="button" class="crm-btn accent" id="bkExportZipBtn">⬇ Full Backup (.ZIP)</button>
+              <button type="button" class="crm-btn teal" id="bkExportJsonBtn">⬇ Quick Data Snapshot (.JSON)</button>
+              <button type="button" class="crm-btn" id="bkRefreshBtn">↻ Làm mới thống kê</button>
+            </div>
+            <div class="bk-prog" id="bkProgWrap" hidden>
+              <div class="bk-prog-meta">
+                <span id="bkProgTxt">Đang chuẩn bị…</span>
+                <span id="bkProgPct">0%</span>
+              </div>
+              <div class="bk-prog-track"><div class="bk-prog-fill" id="bkProgBar"></div></div>
+            </div>
+          </div>
+
+          <!-- Card 2: Restore (Safe Preview) -->
+          <div class="crm-card">
+            <div class="crm-card-head">
+              <h2>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+                <span>2 · Khôi phục dữ liệu từ bản sao lưu (.ZIP / .JSON)</span>
+              </h2>
+              <span class="bk-tag ok">SAFE PREVIEW · ZERO DOWNTIME</span>
+            </div>
+            <p class="bk-lead">
+              Chọn hoặc kéo thả file <code>.zip</code> (kèm toàn bộ tài liệu, ảnh bìa, video, banner) hoặc <code>.json</code> snapshot để xem trước nội dung trước khi ghi đè. Hệ thống tự động chụp 1 bản <strong>Rollback</strong> trước khi khôi phục và nạp lại bộ nhớ trực tiếp mà không làm sập server.
+            </p>
+            <div class="bk-dropzone" id="bkDropzone">
+              <input type="file" id="bkRestoreFile" accept=".zip,.json,application/json,application/zip" />
+              <button type="button" class="crm-btn primary sm" id="bkPickFileBtn">Chọn file Backup (.ZIP / .JSON) ↑</button>
+              <span class="bk-hint" id="bkRestoreHint">Chưa chọn file backup nào</span>
+            </div>
+
+            <div class="bk-preview" id="bkRestoreInfo" hidden>
+              <div class="bk-summary" id="bkRestoreSummary"></div>
+              <div class="bk-checks">
+                <label class="bk-chk"><input type="checkbox" id="bkChkDocs" checked /> <span>Khôi phục <strong>Tài liệu AI</strong> (<code>documents.json</code>)</span></label>
+                <label class="bk-chk"><input type="checkbox" id="bkChkShowcases" checked /> <span>Khôi phục <strong>Sản phẩm học viên</strong> (<code>showcases.json</code>)</span></label>
+                <label class="bk-chk"><input type="checkbox" id="bkChkEvents" checked /> <span>Khôi phục <strong>Sự kiện, Email &amp; Khảo sát</strong> (<code>events.json</code>, opt-out)</span></label>
+                <label class="bk-chk"><input type="checkbox" id="bkChkShortLinks" checked /> <span>Khôi phục <strong>Short Links UTM</strong> (<code>short-links.json</code>)</span></label>
+                <label class="bk-chk"><input type="checkbox" id="bkChkLogs" checked /> <span>Khôi phục <strong>Logs JSONL</strong> (đăng ký, khảo sát, email ledger)</span></label>
+                <label class="bk-chk"><input type="checkbox" id="bkChkFiles" checked /> <span>Upload lại toàn bộ <strong>File tài nguyên</strong> trong <code>storage/</code> lên kho</span></label>
+              </div>
+              <div class="bk-prog" id="bkResProgWrap" hidden style="margin-bottom:12px;">
+                <div class="bk-prog-meta">
+                  <span id="bkResProgTxt">Đang khôi phục…</span>
+                  <span id="bkResProgPct">0%</span>
+                </div>
+                <div class="bk-prog-track"><div class="bk-prog-fill restore" id="bkResProgBar"></div></div>
+              </div>
+              <button type="button" class="crm-btn teal" id="bkRestoreBtn">↻ Khôi phục dữ liệu đã chọn</button>
+            </div>
+          </div>
+
+          <!-- Card 3: History -->
+          <div class="crm-card">
+            <div class="crm-card-head">
+              <h2>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                <span>3 · Lịch sử Sao lưu &amp; Khôi phục</span>
+              </h2>
+              <div class="bk-hist-tools">
+                <select id="bkHistFilter" aria-label="Lọc trạng thái backup">
+                  <option value="all">Tất cả trạng thái</option>
+                  <option value="success">Thành công</option>
+                  <option value="partial">Cảnh báo (Thiếu file)</option>
+                  <option value="failed">Thất bại</option>
+                  <option value="restore">Lịch sử Restore</option>
+                </select>
+                <button type="button" class="crm-btn sm" id="bkHistRefreshBtn">↻ Làm mới</button>
+              </div>
+            </div>
+            <p class="bk-lead" style="margin-bottom:12px;">
+              Lưu lại trạng thái, chi tiết lỗi và bản snapshot trên máy chủ (<code>_backups/</code>) cho tối đa 50 lần thao tác gần nhất. Bạn có thể bấm <strong>↻ Khôi phục</strong>, tải lại bản lưu, hoặc bấm <strong>↩ Rollback</strong> để quay về trạng thái ngay trước một lần Restore.
+            </p>
+            <div class="bk-tbl-wrap">
+              <table class="bk-tbl">
+                <thead>
+                  <tr>
+                    <th>Thời gian</th>
+                    <th>Loại</th>
+                    <th>Trạng thái</th>
+                    <th>Bản sao lưu &amp; Chi tiết</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="bkHistoryBody">
+                  <tr><td colspan="5" style="color:var(--crm-slate);text-align:center;padding:24px;">Chưa có lịch sử sao lưu nào.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
 
     </main>
   </div>
@@ -1514,6 +1672,7 @@
   <input type="file" id="admReplaceInput" hidden />
   <script src="assets/js/admin-events.js"></script>
   <script src="assets/js/admin-event-emails.js"></script>
+  <script src="assets/js/admin-backup.js"></script>
   <script src="assets/js/admin.js"></script>
 </body>
 </html>

@@ -454,5 +454,6 @@ module.exports = function createShowcaseService({
 
       return send(res, 404, { error: 'Not found' });
     },
+    reload: loadShowcases,
   };
 };

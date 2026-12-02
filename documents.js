@@ -340,6 +340,11 @@ module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone
     return send(res, 405, { error: 'Method not allowed' });
   }
 
+  function reload() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    try { docs = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); if (!Array.isArray(docs)) docs = []; } catch { docs = []; }
+  }
+
   // ---- Entry point -----------------------------------------------------------
   return {
     async handle(req, res, pathname) {
@@ -356,5 +361,6 @@ module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone
       }
     },
     isAdmin,
+    reload,
   };
 };

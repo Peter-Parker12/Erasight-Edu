@@ -943,5 +943,14 @@ module.exports = function init(ctx) {
       + `<form method="post" action="${req.url.replace(/"/g, '&quot;')}"><button type="submit" style="background:#E85D04;color:#fff;border:0;border-radius:10px;padding:12px 20px;font-weight:700;font-size:15px;cursor:pointer">Xác nhận hủy nhận email</button></form>`);
   }
 
-  return { invalidateLeads, invitedFor, participantsFor, twentyRegistrationCounts, kick, sendRound, reportFor, setupInfo, confirmationOn, confirmationInfo, setConfirmation, workflowSent, workflowDue, admin, unsubscribe, image, removeImages, dueBatch, evaluate, peopleFor, audienceFor, _state: state, _counts: counts, _optOut: optOut };
+  function reload() {
+    state.clear();
+    counts.clear();
+    try {
+      for (const line of fs.readFileSync(LEDGER, 'utf8').split('\n')) { if (line.trim()) { try { apply(JSON.parse(line)); } catch { /* skip */ } } }
+    } catch { /* no ledger yet */ }
+    try { optOut = new Set(Object.keys(JSON.parse(fs.readFileSync(OPTOUT, 'utf8')).emails || {})); } catch { optOut = new Set(); }
+  }
+
+  return { reload, invalidateLeads, invitedFor, participantsFor, twentyRegistrationCounts, kick, sendRound, reportFor, setupInfo, confirmationOn, confirmationInfo, setConfirmation, workflowSent, workflowDue, admin, unsubscribe, image, removeImages, dueBatch, evaluate, peopleFor, audienceFor, _state: state, _counts: counts, _optOut: optOut };
 };

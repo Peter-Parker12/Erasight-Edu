@@ -131,6 +131,14 @@ module.exports = function init({ DATA_DIR, SITE_URL, send, readJson, rateLimited
     return send(res, 405, { error: 'Method not allowed' });
   }
 
+  function reload() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    dirty = false;
+    try { links = JSON.parse(fs.readFileSync(FILE, 'utf8')).links || []; if (!Array.isArray(links)) links = []; } catch { links = []; }
+    byCode.clear();
+    links.forEach((l) => { if (l && l.code) byCode.set(l.code, l); });
+  }
+
   return {
     async handle(req, res, pathname) {
       try {
@@ -142,5 +150,6 @@ module.exports = function init({ DATA_DIR, SITE_URL, send, readJson, rateLimited
         send(res, e.status || 500, { error: e.status ? e.message : 'Server error' });
       }
     },
+    reload,
   };
 };

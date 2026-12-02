@@ -585,7 +585,18 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
   });
   surveys.attach({ invitedFor: mailer.invitedFor, participantsFor: mailer.participantsFor });
 
+  function reload() {
+    try { events = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); if (!Array.isArray(events)) events = []; } catch { events = []; }
+    regs.clear();
+    try {
+      for (const line of fs.readFileSync(REG_FILE, 'utf8').split('\n')) { if (line.trim()) { try { indexReg(JSON.parse(line)); } catch { /* skip */ } } }
+    } catch { /* no registrations yet */ }
+    surveys.reload();
+    mailer.reload();
+  }
+
   return {
+    reload,
     async handle(req, res, pathname) {
       try {
         if (pathname.startsWith('/khao-sat/') || pathname.startsWith('/khao-sat/') || pathname.startsWith('/api/survey/') || pathname === '/api/admin/surveys/summary'

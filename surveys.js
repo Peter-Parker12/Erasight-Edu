@@ -293,8 +293,16 @@ module.exports = function init({ DATA_DIR, SITE_URL, send, readJson, rateLimited
     return send(res, 405, { error: 'Method not allowed' });
   }
 
+  function reload() {
+    resp.clear();
+    try {
+      for (const line of fs.readFileSync(RESP_FILE, 'utf8').split('\n')) { if (line.trim()) { try { index(JSON.parse(line)); } catch { /* skip */ } } }
+    } catch { /* no answers yet */ }
+  }
+
   return {
     attach,
+    reload,
     tokenFor, linkFor, hasResponded, surveyOf,
     async handle(req, res, pathname) {
       try {

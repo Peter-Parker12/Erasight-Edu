@@ -351,6 +351,13 @@ const shortLinks = require('./short-links')({
   DATA_DIR: process.env.DATA_DIR || path.join(__dirname, 'data'), SITE_URL, send, readJson, rateLimited, isAdmin: eventsAdmin,
 });
 
+// ---- Full DATA_DIR backup & restore (admin-only, live in-memory reload) ----
+const backup = require('./backup')({
+  DATA_DIR: process.env.DATA_DIR || path.join(__dirname, 'data'),
+  send, readJson, isAdmin: eventsAdmin,
+  reloadAll: () => { documents.reload(); showcases.reload(); events.reload(); shortLinks.reload(); },
+});
+
 // ---- MCP server for the admin end (events + scheduled emails); off unless MCP_TOKEN is set ----
 const mcp = require('./mcp')({ PORT, SITE: SITE_URL, INTERNAL: MCP_INTERNAL, rateLimited, send, readJson });
 
@@ -361,6 +368,7 @@ http.createServer((req, res) => {
   if (pathname.startsWith('/api/showcases') || pathname.startsWith('/api/admin/showcases')) return showcases.handle(req, res, pathname);
   if (pathname.startsWith('/khao-sat/') || pathname.startsWith('/api/survey/') || pathname.startsWith('/api/admin/surveys')) return events.handle(req, res, pathname);
   if (pathname.startsWith('/api/events') || pathname.startsWith('/api/email-images/') || pathname.startsWith('/api/admin/events') || pathname.startsWith('/api/workflow/') || pathname === '/huy-dang-ky-email') return events.handle(req, res, pathname);
+  if (pathname === '/api/admin/backup' || pathname.startsWith('/api/admin/backup/')) return backup.handle(req, res, pathname);
   if (pathname.startsWith('/api/documents') || pathname.startsWith('/api/admin')) return documents.handle(req, res, pathname);
   if (pathname === '/api/enroll' && req.method === 'POST') return handleEnroll(req, res);
   if (pathname === '/api/blog-config' && req.method === 'GET') return send(res, 200, { tag: WP_POST_TAG });
