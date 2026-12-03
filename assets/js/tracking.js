@@ -1,20 +1,22 @@
 /**
  * ERASIGHT — CAMPAIGN TRACKING + COOKIE CONSENT
- * Remembers where a visitor came from (utm_source / utm_medium / utm_campaign / utm_content, or the
- * referring site) so lead forms can send it to the CRM. First-party by default. If the server was started with GTM_ID,
- * Google Tag Manager is loaded ONLY after the visitor accepts measurement (see gtmLoad below); until then nothing goes to Google.
+ * Two separate choices, both off until the visitor accepts them:
+ *   utm       "Nguồn truy cập": remembers utm_* / the referring site so lead forms can send it to the CRM.
+ *   analytics "Đo lường lượt truy cập": Google Tag Manager (Google Analytics) loads ONLY when this is on,
+ *             and conversion events (generate_lead) are sent to the dataLayer ONLY when this is on.
+ * Nothing is stored or sent to Google before the visitor chooses.
  *
- * Nothing is stored until the visitor accepts "Đo lường nguồn truy cập" in the cookie banner.
- * The choice and the tags live in this browser's localStorage (consent kept 12 months, tags 90 days).
+ * Choices and tags live in this browser's localStorage (choice kept 12 months, tags 90 days).
  *
- *   ErasightTracking.utm()          -> {source, medium, campaign, content} or null  (null without consent)
- *   ErasightTracking.openSettings() -> opens the cookie options panel (also any [data-cookie-settings] link)
+ *   ErasightTracking.utm()          -> {source, medium, campaign, content} or null (null without the utm choice)
+ *   ErasightTracking.track(name, p) -> dataLayer event, only with the analytics choice
+ *   ErasightTracking.openSettings() -> opens the options panel (also any [data-cookie-settings] link)
  */
 (function () {
   'use strict';
   if (window.ErasightTracking) return;
 
-  const CONSENT_KEY = 'erasight_consent';
+  const CONSENT_KEY = 'erasight_consent_v2'; // v2 splits the old single "measure" choice; old saved choices are ignored
   const UTM_KEY = 'erasight_utm';
   const CONSENT_MS = 365 * 864e5;
   const UTM_MS = 90 * 864e5;
@@ -72,48 +74,49 @@
     return (t.source || t.medium || t.campaign || t.content) ? t : null;
   }
 
-  const captured = fromUrl() || fromReferrer(); // read once per page load; kept in memory until consent exists
+  const captured = fromUrl() || fromReferrer(); // read once per page load; kept in memory until the utm choice exists
   const explicit = !!fromUrl();                 // a tagged link always replaces the stored campaign
 
   // ---- Consent -------------------------------------------------------------
   function consent() {
     const c = store.get(CONSENT_KEY);
-    return c && typeof c.measure === 'boolean' && Date.now() - (c.at || 0) < CONSENT_MS ? c : null;
+    return c && typeof c.utm === 'boolean' && typeof c.analytics === 'boolean' && Date.now() - (c.at || 0) < CONSENT_MS ? c : null;
   }
 
   function persist() {
     const c = consent();
-    if (!c || !c.measure || !captured) return;
+    if (!c || !c.utm || !captured) return;
     const old = store.get(UTM_KEY);
     const fresh = old && Date.now() - (old.at || 0) < UTM_MS;
     if (explicit || !fresh) store.set(UTM_KEY, Object.assign({ at: Date.now() }, captured));
   }
 
-  function choose(measure) {
-    store.set(CONSENT_KEY, { v: 1, measure: !!measure, at: Date.now() });
-    if (measure) { persist(); gtmLoad(); } else { store.del(UTM_KEY); gtmRevoke(); }
+  function choose(utmOn, analyticsOn) {
+    store.set(CONSENT_KEY, { v: 2, utm: !!utmOn, analytics: !!analyticsOn, at: Date.now() });
+    if (utmOn) persist(); else store.del(UTM_KEY);
+    if (analyticsOn) gtmLoad(); else gtmRevoke();
   }
 
-  // Report a conversion to the dataLayer (e.g. 'generate_lead'). Never include personal data in params.
-  // Only when GTM is configured AND the visitor accepted measurement; otherwise it is dropped.
+  // Conversion event (e.g. 'generate_lead') for Google Analytics. Only when GTM is configured AND the
+  // analytics choice is on; otherwise it is dropped. Never include personal data in params.
   function track(name, params) {
     const c = consent();
-    if (!GTM || !c || !c.measure || !name) return;
+    if (!GTM || !c || !c.analytics || !name) return;
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push(Object.assign({ event: String(name) }, params || {}));
   }
 
   function utm() {
     const c = consent();
-    if (!c || !c.measure) return null;
+    if (!c || !c.utm) return null;
     const u = store.get(UTM_KEY);
     if (!u || Date.now() - (u.at || 0) > UTM_MS) return null;
     const out = { source: u.source, medium: u.medium, campaign: u.campaign, content: u.content };
     return out.source || out.medium || out.campaign || out.content ? out : null;
   }
 
-  persist(); // returning visitor who already accepted
-  { const c0 = consent(); if (c0 && c0.measure) gtmLoad(); }
+  persist(); // returning visitor who already chose
+  { const c0 = consent(); if (c0 && c0.analytics) gtmLoad(); }
 
   // ---- UI: banner + options panel ------------------------------------------
   const CSS = `
@@ -137,7 +140,7 @@
   .ck-foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
   @media(max-width:520px){.ck-banner{left:10px;right:10px;bottom:10px;padding:14px}.ck-actions{width:100%}.ck-actions .ck-btn{flex:1 1 0;padding:10px 8px}}`;
 
-  let banner, modal, toggle;
+  let banner, modal, utmToggle, analyticsToggle;
 
   function build() {
     if (banner) return;
@@ -145,29 +148,31 @@
     const policy = '/chinh-sach-quyen-rieng-tu';
     banner = document.createElement('div');
     banner.className = 'ck-banner'; banner.setAttribute('role', 'region'); banner.setAttribute('aria-label', 'Cookie'); banner.hidden = true;
-    banner.innerHTML = `<div class="ck-txt"><b>🍪 Erasight dùng cookie</b><p>Cookie thiết yếu giúp trang hoạt động. Với sự đồng ý của bạn, chúng tôi còn lưu <b>nguồn truy cập</b> (UTM) trên trình duyệt${GTM ? ' và dùng <b>Google Tag Manager</b> để thống kê lượt truy cập' : ''} để biết bạn biết đến Erasight từ đâu. Xem <a href="${policy}">Chính sách quyền riêng tư</a>.</p></div>
+    banner.innerHTML = `<div class="ck-txt"><b>🍪 Erasight dùng cookie</b><p>Cookie thiết yếu giúp trang hoạt động. Với sự đồng ý của bạn, chúng tôi còn lưu <b>nguồn truy cập</b> (UTM) để biết bạn biết đến Erasight từ đâu${GTM ? ' và đo lường lượt truy cập bằng <b>Google Analytics</b>' : ''}. Xem <a href="${policy}">Chính sách quyền riêng tư</a>.</p></div>
       <div class="ck-actions"><button type="button" class="ck-btn" data-ck="reject">Từ chối</button><button type="button" class="ck-btn" data-ck="options">Tuỳ chọn</button><button type="button" class="ck-btn ck-btn--pri" data-ck="accept">Chấp nhận</button></div>`;
     modal = document.createElement('div');
     modal.className = 'ck-modal'; modal.hidden = true; modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true'); modal.setAttribute('aria-labelledby', 'ckTitle');
     modal.innerHTML = `<div class="ck-box"><button type="button" class="ck-x" data-ck="close" aria-label="Đóng">×</button>
       <h3 id="ckTitle">Tuỳ chọn cookie</h3><p>Bạn có thể thay đổi bất cứ lúc nào qua liên kết “Cài đặt cookie” ở chân trang.</p>
       <div class="ck-row"><div><b>Thiết yếu</b><p>Quyền tải tài liệu trong 7 ngày và phiên quản trị. Luôn bật.</p></div><label class="ck-sw"><input type="checkbox" checked disabled aria-label="Cookie thiết yếu (luôn bật)"><i></i></label></div>
-      <div class="ck-row"><div><b>Đo lường nguồn truy cập</b><p>Lưu tham số chiến dịch (utm_source, utm_campaign…) hoặc trang giới thiệu trong trình duyệt, gắn kèm khi bạn gửi form để biết kênh nào hiệu quả. Lưu 90 ngày. ${GTM ? 'Khi bật, trang còn tải Google Tag Manager (các thẻ thống kê như Google Analytics) và dữ liệu truy cập được gửi tới Google.' : 'Không chia sẻ cho bên thứ ba.'}</p></div><label class="ck-sw"><input type="checkbox" id="ckMeasure" aria-label="Đo lường nguồn truy cập"><i></i></label></div>
+      <div class="ck-row"><div><b>Nguồn truy cập (UTM)</b><p>Lưu tham số chiến dịch (utm_source, utm_campaign…) hoặc trang giới thiệu trong trình duyệt, gắn kèm khi bạn gửi form để biết kênh nào hiệu quả. Lưu 90 ngày. Không chia sẻ cho bên thứ ba.</p></div><label class="ck-sw"><input type="checkbox" id="ckUtm" aria-label="Nguồn truy cập (UTM)"><i></i></label></div>
+      ${GTM ? `<div class="ck-row" id="ckAnaRow"><div><b>Đo lường lượt truy cập</b><p>Google Analytics (qua Google Tag Manager) ghi lại các trang bạn xem và hành động như gửi biểu mẫu. Dữ liệu được gửi tới Google. Chỉ bật khi bạn đồng ý.</p></div><label class="ck-sw"><input type="checkbox" id="ckAnalytics" aria-label="Đo lường lượt truy cập"><i></i></label></div>` : ''}
       <div class="ck-foot"><button type="button" class="ck-btn" data-ck="rejectAll">Từ chối tất cả</button><button type="button" class="ck-btn ck-btn--pri" data-ck="save">Lưu lựa chọn</button></div></div>`;
     document.body.appendChild(banner); document.body.appendChild(modal);
-    toggle = modal.querySelector('#ckMeasure');
+    utmToggle = modal.querySelector('#ckUtm');
+    analyticsToggle = modal.querySelector('#ckAnalytics');
 
-    const done = (measure) => { choose(measure); banner.hidden = true; modal.hidden = true; };
     document.addEventListener('click', (e) => {
       const a = e.target.closest && e.target.closest('[data-cookie-settings]');
       if (a) { e.preventDefault(); openSettings(); return; }
       const b = e.target.closest && e.target.closest('[data-ck]');
       if (!b || !(banner.contains(b) || modal.contains(b))) return;
       const k = b.dataset.ck;
-      if (k === 'accept') done(true);
-      else if (k === 'reject' || k === 'rejectAll') done(false);
+      const done = (u, an) => { choose(u, an); banner.hidden = true; modal.hidden = true; };
+      if (k === 'accept') done(true, true);
+      else if (k === 'reject' || k === 'rejectAll') done(false, false);
       else if (k === 'options') openSettings();
-      else if (k === 'save') done(toggle.checked);
+      else if (k === 'save') done(utmToggle.checked, analyticsToggle ? analyticsToggle.checked : false);
       else if (k === 'close') { modal.hidden = true; }
     });
     modal.addEventListener('click', (e) => { if (e.target === modal) modal.hidden = true; });
@@ -177,9 +182,10 @@
   function openSettings() {
     build();
     const c = consent();
-    toggle.checked = !!(c && c.measure);
+    utmToggle.checked = !!(c && c.utm);
+    if (analyticsToggle) analyticsToggle.checked = !!(c && c.analytics);
     modal.hidden = false;
-    toggle.focus();
+    utmToggle.focus();
   }
 
   function init() {
