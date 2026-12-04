@@ -1,7 +1,7 @@
 FROM node:22-alpine
 
 WORKDIR /app
-COPY server.js backup.js documents.js showcases.js blog-ssr.js events.js event-mailer.js email-html.js mcp.js short-links.js mail-smtp.js surveys.js attribution.js *.html ./
+COPY server.js backup.js documents.js storage.js showcases.js blog-ssr.js events.js event-mailer.js email-html.js mcp.js short-links.js mail-smtp.js surveys.js attribution.js *.html ./
 COPY assets ./assets
 COPY components ./components
 

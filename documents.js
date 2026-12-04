@@ -9,19 +9,19 @@
 //          GET  /api/documents/:id/download     needs the access cookie
 // Admin:   POST /api/admin/login | logout, GET /api/admin/session
 //          GET|POST /api/admin/documents, PATCH|DELETE /api/admin/documents/:id
-//          PUT  /api/admin/documents/:id/file | cover   (raw body upload, streamed to disk)
+//          PUT  /api/admin/documents/:id/file | cover   (raw body upload, checked, then saved via storage.js)
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
 module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone, send, readJson, rateLimited, isInternal }) {
   const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-  const FILES_DIR = path.join(DATA_DIR, 'files');
-  const COVERS_DIR = path.join(DATA_DIR, 'covers');
+  const STAGE_DIR = path.join(DATA_DIR, 'tmp'); // uploads are checked here, then moved to storage
   const DB_FILE = path.join(DATA_DIR, 'documents.json');
   const FAILED_LEADS = path.join(DATA_DIR, 'failed-leads.jsonl');
-  fs.mkdirSync(FILES_DIR, { recursive: true });
-  fs.mkdirSync(COVERS_DIR, { recursive: true });
+  fs.mkdirSync(STAGE_DIR, { recursive: true });
+  // Document files and covers: local disk (default) or an S3-compatible bucket, see storage.js.
+  const store = require('./storage').createStorage({ dataDir: DATA_DIR });
 
   const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
   // Cookies must stay valid across restarts, so set SESSION_SECRET in production.
@@ -163,7 +163,8 @@ module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone
     });
   }
 
-  function removeFile(dir, name) { if (name) fs.unlink(path.join(dir, name), () => {}); }
+  // folder is 'files' or 'covers' (the storage key prefix)
+  function removeFile(folder, name) { if (name) store.remove(`${folder}/${name}`).catch(() => {}); }
 
   // ---- Admin routes ----------------------------------------------------------
   async function admin(req, res, pathname) {
@@ -221,11 +222,19 @@ module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone
       let ext = String(url.searchParams.get('ext') || '').toLowerCase().replace(/^\./, '');
       if (ext === 'jpeg') ext = 'jpg';
       const isFile = sub === 'file';
-      const dir = isFile ? FILES_DIR : COVERS_DIR;
-      const size = await receiveFile(req, path.join(dir, `${doc.id}.${ext}`), isFile ? MAX_DOC : MAX_COVER, isFile ? DOC_TYPES : COVER_TYPES, ext);
+      const folder = isFile ? 'files' : 'covers';
+      const types = isFile ? DOC_TYPES : COVER_TYPES;
+      const name = `${doc.id}.${ext}`;
+      // Validate on local staging disk first, then move the verified file to storage.
+      const stage = path.join(STAGE_DIR, `${crypto.randomBytes(6).toString('hex')}-${name}`);
+      let size;
+      try {
+        size = await receiveFile(req, stage, isFile ? MAX_DOC : MAX_COVER, types, ext);
+        await store.put(`${folder}/${name}`, stage, types[ext].mime);
+      } finally { fs.unlink(stage, () => {}); }
       const old = isFile ? doc.file : doc.cover;
-      if (old && old !== `${doc.id}.${ext}`) removeFile(dir, old);
-      if (isFile) { doc.file = `${doc.id}.${ext}`; doc.type = ext; doc.size = size; } else { doc.cover = `${doc.id}.${ext}`; }
+      if (old && old !== name) removeFile(folder, old);
+      if (isFile) { doc.file = name; doc.type = ext; doc.size = size; } else { doc.cover = name; }
       refreshStatus(doc); saveNow();
       return send(res, 200, { document: adminDoc(doc) });
     }
@@ -245,7 +254,7 @@ module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone
       return send(res, 200, { document: adminDoc(doc) });
     }
     if (req.method === 'DELETE') {
-      removeFile(FILES_DIR, doc.file); removeFile(COVERS_DIR, doc.cover);
+      removeFile('files', doc.file); removeFile('covers', doc.cover);
       docs = docs.filter((d) => d !== doc); saveNow();
       return send(res, 200, { ok: true });
     }
@@ -282,20 +291,22 @@ module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone
     return send(res, 200, { ok: true, downloadUrl: `/api/documents/${doc.id}/download`, expiresAt: new Date(t.exp).toISOString() });
   }
 
-  function download(req, res, doc) {
+  async function download(req, res, doc) {
     if (!hasAccess(req)) return send(res, 403, { error: 'Access required' });
     if (doc.file) {
-      const file = path.join(FILES_DIR, doc.file || '');
-      if (!fs.existsSync(file)) return send(res, 404, { error: 'File missing' });
+      let obj;
+      try { obj = await store.get(`files/${doc.file}`); } catch (e) { console.error('download failed:', e.message); return send(res, 502, { error: 'Storage unavailable' }); }
+      if (!obj) return send(res, 404, { error: 'File missing' });
       const type = DOC_TYPES[doc.type] || { mime: 'application/octet-stream' };
       const ascii = `${slug(doc.title)}.${doc.type}`;
       const utf8 = encodeURIComponent(`${doc.title.replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 120)}.${doc.type}`);
       res.writeHead(200, {
-        'Content-Type': type.mime, 'Content-Length': fs.statSync(file).size,
+        'Content-Type': type.mime, 'Content-Length': obj.size,
         'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${utf8}`,
         'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
       });
-      return fs.createReadStream(file).pipe(res);
+      obj.stream.on('error', () => res.destroy());
+      return obj.stream.pipe(res);
     }
     if (doc.link) {
       res.writeHead(302, { Location: doc.link });
@@ -304,14 +315,17 @@ module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone
     return send(res, 404, { error: 'No file or link available' });
   }
 
-  function cover(req, res, doc) {
-    const file = path.join(COVERS_DIR, doc.cover || '');
-    if (!doc.cover || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+  async function cover(req, res, doc) {
+    if (!doc.cover) { res.writeHead(404); return res.end(); }
+    let obj = null;
+    try { obj = await store.get(`covers/${doc.cover}`); } catch (e) { console.error('cover failed:', e.message); }
+    if (!obj) { res.writeHead(404); return res.end(); }
     res.writeHead(200, {
-      'Content-Type': COVER_TYPES[path.extname(file).slice(1)].mime,
+      'Content-Type': COVER_TYPES[path.extname(doc.cover).slice(1)].mime,
       'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff',
     });
-    fs.createReadStream(file).pipe(res);
+    obj.stream.on('error', () => res.destroy());
+    obj.stream.pipe(res);
   }
 
   async function pub(req, res, pathname) {
