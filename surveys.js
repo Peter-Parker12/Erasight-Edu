@@ -171,7 +171,7 @@ module.exports = function init({ DATA_DIR, SITE_URL, send, readJson, rateLimited
     const testAnswers = latestRows(ev.id).filter((r) => testers.has(r.email)).length;
     const invited = hooks.invitedFor(ev);
     let participants = [];
-    try { participants = await hooks.participantsFor(ev); } catch { /* Twenty unreachable: no responder list */ }
+    try { participants = await hooks.participantsFor(ev); } catch { /* CRM unreachable: no responder list */ }
     const answered = new Set(rows.map((r) => r.email));
     const responders = rows.map((r) => ({ email: r.email, at: r.at }));
     const nonResponders = participants.filter((e) => !answered.has(e));

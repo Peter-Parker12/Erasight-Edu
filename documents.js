@@ -14,7 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone, send, readJson, rateLimited, isInternal }) {
+module.exports = function init({ crm, outbound, leadFields, send, readJson, rateLimited, isInternal }) {
   const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
   const STAGE_DIR = path.join(DATA_DIR, 'tmp'); // uploads are checked here, then moved to storage
   const DB_FILE = path.join(DATA_DIR, 'documents.json');
@@ -276,11 +276,9 @@ module.exports = function init({ twenty, leadFields, twentyReady, normalizePhone
     if (!name || !/^\+?[\d\s().-]{8,18}$/.test(phone) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'Invalid input');
 
     try {
-      if (!twentyReady()) throw new Error('TWENTY_URL / TWENTY_API_KEY not configured');
-      await twenty('POST', '/leads', {
-        name, emails: { primaryEmail: email }, phones: normalizePhone(phone),
-        status: 'NEW', ...leadFields({ type: 'document', requestedItem: doc.title, utm: b.utm }),
-      });
+      // Lead in the CRM first; the material email is queued only after that succeeds (outbound-mail.js)
+      const lead = await crm.createLead({ name, email, phone, status: 'NEW', ...leadFields({ type: 'document', requestedItem: doc.title, utm: b.utm }) });
+      outbound.queue({ template: 'material', to: email, vars: { name, item: doc.title }, meta: { docId: doc.id, leadId: (lead && lead.id) || '' } });
     } catch (e) {
       // Never block the visitor on a CRM outage; keep the lead so it can be recovered.
       console.error('document lead failed (access still granted):', e.message);

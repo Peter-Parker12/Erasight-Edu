@@ -66,6 +66,7 @@
       doc: { btn: 'tabDocBtn', pane: 'paneDoc', title: 'Quản trị Thư viện Tài liệu', sub: 'Upload file tài liệu, quản lý link trực tuyến và duyệt xuất bản tài liệu công khai.', href: '/tai-lieu-ai', label: 'Xem Thư viện AI' },
       showcase: { btn: 'tabShowcaseBtn', pane: 'paneShowcase', title: 'Quản trị Sản phẩm Học viên', sub: 'Upload video đồ án, showcase hình ảnh và hồ sơ học viên thực chiến.', href: '/san-pham-hoc-vien', label: 'Xem Sản phẩm học viên' },
       event: { btn: 'tabEventBtn', pane: 'paneEvent', title: 'Quản trị Sự kiện', sub: 'Thêm, sửa và xuất bản sự kiện hiển thị tại /su-kien; theo dõi đăng ký và nguồn truy cập.', href: '/su-kien', label: 'Xem Sự kiện' },
+      outbound: { btn: 'tabOutboundBtn', pane: 'paneOutbound', title: 'Email chung', sub: 'Gửi email tự động khi có lead mới, tải tài liệu hoặc đăng ký sự kiện: tài khoản gửi, danh sách CC, mẫu email và nhật ký gửi.', href: '/admin', label: 'Làm mới Admin' },
       backup: { btn: 'tabBackupBtn', pane: 'paneBackup', title: 'Sao lưu & Khôi phục Dữ liệu', sub: 'Đóng gói toàn bộ dữ liệu quản trị + file tài nguyên thành .ZIP/.JSON và khôi phục trực tiếp không gián đoạn.', href: '/admin', label: 'Làm mới Admin' },
     };
     const viewLink = $('admViewPageLink');
@@ -82,6 +83,7 @@
         if (pane) pane.hidden = !on;
       });
       if (tab === 'backup' && window.AdminBackup) window.AdminBackup.load();
+      if (tab === 'outbound' && window.AdminOutbound) window.AdminOutbound.load();
       const cur = TABS[tab];
       if (titleEl) titleEl.textContent = cur.title;
       if (subEl) subEl.textContent = cur.sub;

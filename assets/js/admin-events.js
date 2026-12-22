@@ -286,13 +286,13 @@
     $('rgConfEnabled').checked = !!c.enabled;
     $('rgEditMail').disabled = !c.mailId;
     $('rgConfNote').textContent = c.mailId
-      ? (c.enabled ? `Đang bật — đã gửi ${c.sent || 0} email xác nhận. Gửi cho tất cả người đã đăng ký, kể cả người đăng ký trước khi bật; mỗi người chỉ nhận một lần. Email đi trong lần chạy kế tiếp của workflow (mỗi lần tối đa 50 email).` : 'Đang tắt — chưa gửi email xác nhận nào.')
+      ? (c.enabled ? `Đang bật — đã gửi ${c.sent || 0} email xác nhận. Gửi cho tất cả người đã đăng ký, kể cả người đăng ký trước khi bật; mỗi người chỉ nhận một lần. Email đi trong vòng vài phút (mỗi lần tối đa 50 email).` : 'Đang tắt — chưa gửi email xác nhận nào.')
       : 'Bật để tạo email xác nhận.';
     $('rgZaloOn').checked = !!z.enabled; $('rgZaloTitle').value = z.title || ''; $('rgZaloText').value = z.text || ''; $('rgZaloLink').value = z.linkUrl || '';
     regPic.zalo = z.image || '';
     paintPics(); rgMsg('');
     $('rgConfNote').textContent = c.enabled
-      ? `Đã gửi ${e.confirmationSent || 0} email xác nhận. Chỉ người đăng ký sau khi bật mới nhận được. Email đi trong lần chạy kế tiếp của workflow (tối đa 15 phút).`
+      ? `Đã gửi ${e.confirmationSent || 0} email xác nhận. Chỉ người đăng ký sau khi bật mới nhận được. Email đi trong vòng vài phút (tối đa 15 phút).`
       : 'Đang tắt — chưa gửi email xác nhận nào.';
   }
   async function uploadPic(file) {
@@ -340,10 +340,9 @@
   function renderReport(d) {
     const st = d.setup || {};
     const warn = [];
-    if (st.mode !== 'direct') warn.push('Đang gửi qua workflow Twenty. Đặt MAIL_MODE=direct để máy chủ tự gửi.');
-    else if (!st.ready) warn.push('Chưa đặt MAIL_FROM — máy chủ chưa gửi được email.');
-    if (st.mode === 'direct' && !st.dkim) warn.push('Chưa cấu hình DKIM — email dễ bị đưa vào thư rác.');
-    $('repSetup').innerHTML = `<b>Chế độ gửi:</b> ${st.mode === 'direct' ? 'máy chủ tự gửi' : 'Twenty workflow'}${st.from ? ` · từ <code>${esc(st.from)}</code>` : ''}${st.relay ? ` · qua ${esc(st.relay)}` : ''}${st.dkim ? ' · DKIM ✓' : ''}`
+    if (!st.ready) warn.push(st.problem ? `Máy chủ chưa gửi được email: ${st.problem}.` : 'Máy chủ chưa gửi được email.');
+    if (!st.dkim) warn.push('Chưa cấu hình DKIM — email dễ bị đưa vào thư rác.');
+    $('repSetup').innerHTML = `<b>Chế độ gửi:</b> máy chủ tự gửi${st.from ? ` · từ <code>${esc(st.from)}</code>` : ''}${st.relay ? ` · qua ${esc(st.relay)}` : ''}${st.dkim ? ' · DKIM ✓' : ''}`
       + (warn.length ? `<div class="em-zone" style="margin-top:8px;">${warn.map(esc).join('<br>')}</div>` : '');
     const t = d.totals;
     const card = (n, label, cls) => `<div class="rep-card ${cls || ''}"><b>${numFmt(n)}</b><span>${label}</span></div>`;

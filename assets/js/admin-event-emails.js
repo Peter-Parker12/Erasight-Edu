@@ -1,7 +1,7 @@
 /**
  * ERASIGHT ADMIN — "Email theo lịch" (scheduled event emails)
  * Seeding sequence (+ last call), event notifications and the last notification. Config is stored by the
- * website (/api/admin/events/:id/emails...); a Twenty workflow sends what is due. Shown as the "Email theo lịch"
+ * website (/api/admin/events/:id/emails...); the server sends what is due. Shown as the "Email theo lịch"
  * tab of the event detail panel: admin-events.js calls AdminEventEmails.show(eventId) when that tab opens.
  */
 (function () {
@@ -120,7 +120,7 @@
     const full = tm.emails.length >= (tm.max || 20);
     renderCopy();
     $('emLeadQ').disabled = full;
-    $('emLeadQ').placeholder = full ? `Đã đủ ${tm.max} lead thử nghiệm` : 'Thêm lead: tìm theo tên hoặc email trong Twenty, hoặc gõ email rồi Enter';
+    $('emLeadQ').placeholder = full ? `Đã đủ ${tm.max} lead thử nghiệm` : 'Thêm lead: tìm theo tên hoặc email trong CRM, hoặc gõ email rồi Enter';
   }
 
   function renderCopy() {
@@ -170,7 +170,7 @@
   async function toggleTest(on, emails) {
     if (!on) {
       const warn = ov.published
-        ? 'Tắt chế độ thử nghiệm?\n\nSự kiện đã xuất bản: từ lần chạy tiếp theo, email sẽ gửi cho TẤT CẢ lead đủ điều kiện.\nLịch sử gửi của các lead thử sẽ được xoá (họ được tính như người nhận thật).'
+        ? 'Tắt chế độ thử nghiệm?\n\nSự kiện đã xuất bản: từ lượt gửi tiếp theo, email sẽ gửi cho TẤT CẢ lead đủ điều kiện.\nLịch sử gửi của các lead thử sẽ được xoá (họ được tính như người nhận thật).'
         : 'Tắt chế độ thử nghiệm?\n\nSự kiện đang là bản nháp nên sẽ không gửi email nào cho đến khi xuất bản.\nLịch sử gửi của các lead thử sẽ được xoá.';
       if (!confirm(warn)) { $('emTestOn').checked = true; return; }
     }
@@ -184,7 +184,7 @@
     if (!evId || $('emLeadQ').disabled) return;
     const seq = ++leadSeq; const q = $('emLeadQ').value.trim();
     const box = $('emLeadRes');
-    box.hidden = false; box.innerHTML = '<div class="em-lead-none">Đang tìm trong Twenty...</div>';
+    box.hidden = false; box.innerHTML = '<div class="em-lead-none">Đang tìm trong CRM...</div>';
     try {
       const d = await api(`/api/admin/events/${evId}/emails/leads?q=${encodeURIComponent(q)}`, { cache: 'no-store' });
       if (seq !== leadSeq) return;
@@ -193,7 +193,7 @@
       const typed = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(q) && !d.leads.some((l) => l.email === q.toLowerCase());
       box.innerHTML = (d.leads.length ? d.leads.map((l) => `<button type="button" class="em-lead-opt" role="option" data-add="${esc(l.email)}" ${taken.has(l.email) ? 'disabled' : ''}>${leadRow(l.name, l.email, taken.has(l.email) ? '<span class="em-badge g">Đã thêm</span>' : (l.registered ? '<span class="em-badge">Đã đăng ký</span>' : ''))}</button>`).join('') : '')
         + (typed ? `<button type="button" class="em-lead-opt" role="option" data-add="${esc(q.toLowerCase())}">${leadRow('', q.toLowerCase(), '<span class="em-badge r">Không có trong CRM</span>')}</button>` : '')
-        || `<div class="em-lead-none">${q ? 'Không tìm thấy lead nào.' : 'Chưa có lead trong Twenty.'}</div>`;
+        || `<div class="em-lead-none">${q ? 'Không tìm thấy lead nào.' : 'Chưa có lead trong CRM.'}</div>`;
       leadIdx = -1;
     } catch (e) { if (seq === leadSeq) box.innerHTML = `<div class="em-lead-none">${esc(e.message)}</div>`; }
   }
@@ -516,7 +516,7 @@
   async function loadStats(mid) {
     try {
       const d = await api(`/api/admin/events/${evId}/emails/${mid}/recipients`, { cache: 'no-store' });
-      $('emStat').innerHTML = `<span>Đủ điều kiện <b>${d.eligible}</b></span><span>Đã gửi <b>${d.sent}</b></span>${d.pending ? `<span title="Đã giao cho workflow nhưng chưa được xác nhận gửi xong">Chờ xác nhận <b>${d.pending}</b></span>` : ''}${d.failed ? `<span style="color:#b3261e" title="Không xác nhận được sau nhiều lần thử — dùng “Gửi lại” nếu cần">Lỗi <b>${d.failed}</b></span>` : ''}<span>Đến hạn <b>${d.due}</b></span><span>Chờ <b>${d.waiting}</b></span><span>Huỷ <b>${d.cancelled}</b></span>`;
+      $('emStat').innerHTML = `<span>Đủ điều kiện <b>${d.eligible}</b></span><span>Đã gửi <b>${d.sent}</b></span>${d.pending ? `<span title="Đang được gửi">Đang gửi <b>${d.pending}</b></span>` : ''}${d.failed ? `<span style="color:#b3261e" title="Không xác nhận được sau nhiều lần thử — dùng “Gửi lại” nếu cần">Lỗi <b>${d.failed}</b></span>` : ''}<span>Đến hạn <b>${d.due}</b></span><span>Chờ <b>${d.waiting}</b></span><span>Huỷ <b>${d.cancelled}</b></span>`;
       $('emSample').textContent = d.sample.length ? 'Ví dụ người nhận tiếp theo: ' + d.sample.map((s) => s.name).join(', ') : (d.enabled ? '' : 'Email đang tắt — chưa tính người nhận.');
     } catch (e) { $('emStat').innerHTML = `<span>${esc(e.message)}</span>`; }
   }
@@ -611,11 +611,11 @@
       catch (e) { $('emErr').textContent = e.message; $('emErr').hidden = false; }
     });
     $('emResendBtn').addEventListener('click', async () => {
-      try { ov = await api(`/api/admin/events/${evId}/emails/${editing.id}/resend`, { method: 'POST', headers: JH, body: JSON.stringify({ email: $('emResendTo').value }) }); $('emTestOk').textContent = 'Đã đặt lại: email sẽ được gửi lại ở lần chạy kế tiếp nếu người này còn đủ điều kiện.'; $('emTestOk').hidden = false; render(); loadStats(editing.id); }
+      try { ov = await api(`/api/admin/events/${evId}/emails/${editing.id}/resend`, { method: 'POST', headers: JH, body: JSON.stringify({ email: $('emResendTo').value }) }); $('emTestOk').textContent = 'Đã đặt lại: email sẽ được gửi lại ở lượt gửi kế tiếp nếu người này còn đủ điều kiện.'; $('emTestOk').hidden = false; render(); loadStats(editing.id); }
       catch (e) { $('emErr').textContent = e.message; $('emErr').hidden = false; }
     });
     $('emResendAll').addEventListener('click', async () => {
-      if (!confirm('Đặt lại toàn bộ? Mọi người đủ điều kiện sẽ nhận lại email này ở lần chạy tiếp theo.')) return;
+      if (!confirm('Đặt lại toàn bộ? Mọi người đủ điều kiện sẽ nhận lại email này ở lượt gửi tiếp theo.')) return;
       try { ov = await api(`/api/admin/events/${evId}/emails/${editing.id}/resend`, { method: 'POST', headers: JH, body: JSON.stringify({ all: true }) }); render(); loadStats(editing.id); }
       catch (e) { $('emErr').textContent = e.message; $('emErr').hidden = false; }
     });

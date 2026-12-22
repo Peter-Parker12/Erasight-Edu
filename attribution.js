@@ -36,7 +36,7 @@ const utmTags = (input) => {
 
 const TYPES = { course: 'COURSE_REGISTRATION', document: 'MATERIAL_DOWNLOAD', event: 'EVENT_REGISTRATION', other: 'OTHERS' };
 
-// channel -> short code for the Lead's Source select. Thread, Website, Referral and Other have no code in Twenty yet:
+// channel -> short code for the Lead's Source select. Thread, Website, Referral and Other have no code in the CRM yet:
 // they stay in the UTM tags, and the Source field is left empty for them.
 const SOURCE_CODE = { facebook: 'FB', instagram: 'IG', zalo: 'ZALO', tiktok: 'TIKTOK', email: 'EMAIL' };
 function sourceCode(source) {

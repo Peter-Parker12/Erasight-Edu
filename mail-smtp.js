@@ -1,7 +1,7 @@
 // Outgoing mail sent by this server itself. Zero dependencies.
 //   - account mode (like the outreach app): log in to a Gmail / Outlook / custom SMTP account with an app password
 //       465 = TLS from the start, 587 = STARTTLS; the password is only ever sent over an encrypted connection
-//   - direct mode: delivers to each recipient's own mail server (MX lookup, port 25, STARTTLS when offered)
+//   - direct MX mode (no MAIL_PROVIDER): delivers to each recipient's own mail server (MX lookup, port 25, STARTTLS when offered)
 // Every message is DKIM-signed when a key is configured (DKIM_KEY_FILE + DKIM_SELECTOR for DKIM_DOMAIN).
 'use strict';
 const net = require('net');
