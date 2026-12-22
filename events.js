@@ -1,5 +1,5 @@
 // Events: admin-managed listing (upcoming + past), one server-rendered page per event, and an on-site
-// registration form that creates a Lead in Twenty CRM. Zero dependencies; data lives in DATA_DIR.
+// registration form that creates a Lead in the CRM (crm.js). Zero dependencies; data lives in DATA_DIR.
 //
 //   /su-kien                   list                          <- su-kien.html (template)
 //   /su-kien-<slug>            detail                        <- su-kien-chi-tiet.html (template)
@@ -15,7 +15,7 @@ const path = require('path');
 const crypto = require('crypto');
 const attribution = require('./attribution');
 
-module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twentyReady, normalizePhone, send, readJson, rateLimited, isAdmin }) {
+module.exports = function init({ ROOT, SITE_URL, finalize, respond, crm, outbound, send, readJson, rateLimited, isAdmin }) {
   const SITE = (SITE_URL || 'https://academy.erasight.net').replace(/\/+$/, '');
   const ORG = 'Erasight Academy';
   const LOGO = `${SITE}/assets/logos/erasight-bieutuong-mau-1024w.png`;
@@ -94,8 +94,8 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
   const bannerUrl = (e) => `/api/events/${e.id}/banner?v=${encodeURIComponent(e.updatedAt)}`;
   const eventUrl = (e) => `/su-kien-${e.slug}`;
 
-  // twCount: registrations counted from Twenty (undefined -> fall back to this server's own count)
-  function adminEvent(e, twCount) {
+  // crmCount: registrations counted from the CRM (undefined -> fall back to this server's own count)
+  function adminEvent(e, crmCount) {
     const r = regs.get(e.id);
     return {
       id: e.id, slug: e.slug, title: e.title, summary: e.summary, body: e.body, mode: e.mode, location: e.location,
@@ -103,7 +103,7 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
       status: e.status, hasBanner: !!e.banner, url: eventUrl(e), phase: phase(e),
       // served from the admin route: the admin cookie is scoped to /api/admin, so drafts' banners show here too
       bannerUrl: e.banner ? `/api/admin/events/${e.id}/banner?v=${encodeURIComponent(e.updatedAt)}` : null,
-      registrations: twCount != null ? twCount : (r ? r.count : 0), registrationSource: twCount != null ? 'twenty' : 'server', bySource: r ? r.bySource : {}, createdAt: e.createdAt, updatedAt: e.updatedAt,
+      registrations: crmCount != null ? crmCount : (r ? r.count : 0), registrationSource: crmCount != null ? 'crm' : 'server', bySource: r ? r.bySource : {}, createdAt: e.createdAt, updatedAt: e.updatedAt,
       joinLink: e.joinLink || '', previousTitles: e.previousTitles || [],
       confirmation: mailer.confirmationInfo(e), zalo: e.zalo || null, recording: e.recording || null,
     };
@@ -439,14 +439,6 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
       + `${footerHtml || ''}</div></div></body></html>`;
   }
 
-  function workflowAuthorized(req) {
-    const key = process.env.WORKFLOW_API_KEY || '';
-    if (!key) throw fail(503, 'WORKFLOW_API_KEY is not configured');
-    const got = String(req.headers['x-api-key'] || '');
-    const a = crypto.createHash('sha256').update(got).digest(); const b = crypto.createHash('sha256').update(key).digest();
-    return crypto.timingSafeEqual(a, b);
-  }
-
   // ---- Registration ----------------------------------------------------------
   async function register(req, res, ev) {
     if (rateLimited(clientIp(req), 'event-register', 5, 60_000)) return send(res, 429, { ok: false, error: 'Too many requests' });
@@ -467,11 +459,13 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
     indexReg(rec);
     fs.appendFile(REG_FILE, JSON.stringify(rec) + '\n', () => {});
 
+    let queued = false;
     try {
-      if (!twentyReady()) throw new Error('TWENTY_URL / TWENTY_API_KEY not configured');
-      await twenty('POST', '/leads', {
-        name, emails: { primaryEmail: email }, phones: normalizePhone(phone),
-        status: 'NEW', ...attribution.leadFields({ type: 'event', requestedItem: ev.title, utm: b.utm }),
+      // The lead is created in the CRM first; the confirmation email is queued only after that succeeds (outbound-mail.js).
+      const lead = await crm.createLead({ name, email, phone, status: 'NEW', ...attribution.leadFields({ type: 'event', requestedItem: ev.title, utm: b.utm }) });
+      queued = !!outbound.queue({
+        template: 'event_registration', to: email, vars: { name, ...eventVars(ev) },
+        meta: { eventId: ev.id, leadId: (lead && lead.id) || '' },
       });
     } catch (e) {
       // The registration is already saved in event-registrations.jsonl; keep the lead for recovery too.
@@ -481,8 +475,10 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
     const z = ev.zalo;
     const zalo = z && z.enabled && (z.image || z.linkUrl) ? { title: z.title || 'Tham gia nhóm Zalo', text: z.text || '', image: z.image || '', link: z.linkUrl || '' } : null;
     mailer.invalidateLeads();
-    mailer.kick(true); // direct mode: send the confirmation now (fresh lead list), not at the next timer tick
-    return send(res, 200, { ok: true, seatsLeft: seatsLeft(ev), zalo, emailSoon: mailer.confirmationOn(ev) });
+    mailer.kick(true); // send the per-event confirmation now (fresh lead list), not at the next timer tick
+    // Per-event confirmation is replaced by the general email while that is switched on
+    const emailSoon = queued || (!outbound.enabled('event_registration') && !!mailer.confirmationOn(ev));
+    return send(res, 200, { ok: true, seatsLeft: seatsLeft(ev), zalo, emailSoon });
   }
 
   // ---- Admin -----------------------------------------------------------------
@@ -495,8 +491,8 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
 
     if (!id) {
       if (req.method === 'GET') {
-        const tw = await mailer.twentyRegistrationCounts(events);
-        return send(res, 200, { events: [...events].sort((a, b) => startMs(b) - startMs(a)).map((e) => adminEvent(e, tw && tw.get(e.id))) });
+        const crmCounts = await mailer.registrationCounts(events);
+        return send(res, 200, { events: [...events].sort((a, b) => startMs(b) - startMs(a)).map((e) => adminEvent(e, crmCounts && crmCounts.get(e.id))) });
       }
       if (req.method === 'POST') {
         const b = await readJson(req, 64 * 1024);
@@ -531,14 +527,14 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
       return send(res, 200, { event: adminEvent(ev) });
     }
 
-    const twCount = async () => { const tw = await mailer.twentyRegistrationCounts([ev]); return tw ? tw.get(ev.id) : undefined; };
-    if (req.method === 'GET') return send(res, 200, { event: adminEvent(ev, await twCount()) });
+    const crmCount = async () => { const crmCounts = await mailer.registrationCounts([ev]); return crmCounts ? crmCounts.get(ev.id) : undefined; };
+    if (req.method === 'GET') return send(res, 200, { event: adminEvent(ev, await crmCount()) });
     if (req.method === 'PATCH') {
       const b = await readJson(req, 64 * 1024);
       applyFields(ev, b, false);
       applyExtras(ev, b);
       ev.updatedAt = new Date().toISOString(); save();
-      return send(res, 200, { event: adminEvent(ev, await twCount()) });
+      return send(res, 200, { event: adminEvent(ev, await crmCount()) });
     }
     if (req.method === 'DELETE') {
       removeBanner(ev.banner); mailer.removeImages(ev.id);
@@ -572,15 +568,16 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
   }
 
   // Feedback surveys: questions, personal answer links, responses, analytics (the email that carries the link is in event-mailer.js)
-  const surveyKey = () => process.env.SESSION_SECRET || process.env.WORKFLOW_API_KEY || process.env.ADMIN_PASSWORD || 'erasight-unsubscribe';
+  const surveyKey = () => process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD || 'erasight-unsubscribe';
   const surveys = require('./surveys')({
     DATA_DIR, SITE_URL: SITE, send, readJson, rateLimited, isAdmin,
     getEvents: () => events, saveEvents: save, secret: surveyKey,
   });
   const mailer = require('./event-mailer')({
-    DATA_DIR, SITE, twenty, twentyReady, send, readJson, rateLimited, isAdmin,
+    DATA_DIR, SITE, crm, send, readJson, rateLimited, isAdmin,
+    suppressConfirm: () => outbound.enabled('event_registration'),
     getEvents: () => events, saveEvents: save, surveys,
-    helpers: { fail, cleanText, clientIp, parseLocal, toLocal, startMs, endMs, norm, fillTokens, eventVars, renderEmail, wrapEmail, workflowAuthorized },
+    helpers: { fail, cleanText, clientIp, parseLocal, toLocal, startMs, endMs, norm, fillTokens, eventVars, renderEmail, wrapEmail },
     images: { receive: receiveBanner, TYPES: BANNER_TYPES },
   });
   surveys.attach({ invitedFor: mailer.invitedFor, participantsFor: mailer.participantsFor });
@@ -601,8 +598,6 @@ module.exports = function init({ ROOT, SITE_URL, finalize, respond, twenty, twen
       try {
         if (pathname.startsWith('/khao-sat/') || pathname.startsWith('/khao-sat/') || pathname.startsWith('/api/survey/') || pathname === '/api/admin/surveys/summary'
           || /^\/api\/admin\/events\/[a-f0-9]{16}\/survey(\/results|\/preview|\/test-links)?\/?$/.test(pathname)) return await surveys.handle(req, res, pathname);
-        if (pathname === '/api/workflow/due-emails') return await mailer.workflowDue(req, res);
-        if (pathname === '/api/workflow/email-sent') return await mailer.workflowSent(req, res);
         if (pathname === '/huy-dang-ky-email') return await mailer.unsubscribe(req, res);
         if (pathname.startsWith('/api/email-images/')) return mailer.image(req, res, pathname);
         if (/^\/api\/admin\/events\/[a-f0-9]{16}\/emails/.test(pathname)) return await mailer.admin(req, res, pathname);

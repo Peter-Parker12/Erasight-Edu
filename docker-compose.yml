@@ -8,8 +8,8 @@ services:
     env_file:
       - .env
     environment:
-      TWENTY_URL: ${TWENTY_URL}
-      TWENTY_API_KEY: ${TWENTY_API_KEY}
+      CRM_URL: ${CRM_URL}
+      CRM_API_KEY: ${CRM_API_KEY}
       WP_API_URL: ${WP_API_URL}
       WP_POST_TAG: ${WP_POST_TAG:-erasight-education}
       SITE_URL: ${SITE_URL:-https://academy.erasight.net}
@@ -17,9 +17,7 @@ services:
       # AI document library (see .env.example)
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
-      WORKFLOW_API_KEY: ${WORKFLOW_API_KEY:-}
       MAIL_BATCH_MAX: ${MAIL_BATCH_MAX:-50}
-      MAIL_MODE: ${MAIL_MODE:-twenty}
       MAIL_PROVIDER: ${MAIL_PROVIDER:-}
       MAIL_SMTP_USER: ${MAIL_SMTP_USER:-}
       MAIL_SMTP_PASS: ${MAIL_SMTP_PASS:-}
@@ -34,8 +32,6 @@ services:
       DKIM_DOMAIN: ${DKIM_DOMAIN:-}
       MAIL_TICK_SECONDS: ${MAIL_TICK_SECONDS:-60}
       INTERNAL_COPY_EMAILS: ${INTERNAL_COPY_EMAILS:-}
-      MAIL_REQUIRE_CONFIRM: ${MAIL_REQUIRE_CONFIRM:-0}
-      MAIL_CLAIM_TTL_MIN: ${MAIL_CLAIM_TTL_MIN:-30}
       MAIL_MAX_ATTEMPTS: ${MAIL_MAX_ATTEMPTS:-3}
       MCP_TOKEN: ${MCP_TOKEN:-}
       ACCESS_DAYS: ${ACCESS_DAYS:-7}

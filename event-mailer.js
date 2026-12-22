@@ -1,10 +1,8 @@
 // Scheduled event emails: seeding sequence (+ last call), event notifications and the "last notification"
-// that every registration after the last call receives. Recipients are read from Twenty CRM; the actual
-// sending is done by a Twenty workflow that polls POST /api/workflow/due-emails every ~15 minutes.
+// that every registration after the last call receives. Recipients are read from the CRM and the server
+// sends the mail itself (SMTP, see MAIL_PROVIDER below). A timer runs a send round every MAIL_TICK_SECONDS.
 // Zero dependencies. State lives in DATA_DIR (events.json holds the config, email-ledger.jsonl the history).
 //
-//   POST /api/workflow/due-emails            X-API-Key -> { items: [{to, name, subject, html, ...}], remaining }
-//   POST /api/workflow/email-sent            X-API-Key { mailId, to } -> confirms delivery of one item (until then it is only "claimed"; unconfirmed claims are retried after MAIL_CLAIM_TTL_MIN, up to MAIL_MAX_ATTEMPTS times)
 //   GET|POST /huy-dang-ky-email?e=&t=        public unsubscribe page (signed link)
 //   Admin (cookie + X-Requested-With):
 //     GET|PATCH /api/admin/events/:id/emails                 list + timeline | { seedingStartLocal }
@@ -27,14 +25,8 @@ const mailSmtp = require('./mail-smtp');
 
 const HOUR = 3600e3;
 const STALE_MS = 6 * HOUR;          // a fixed-time email first seen this late is skipped, not sent back-dated
-const CLAIM_TTL_MS = Math.max(16, Number(process.env.MAIL_CLAIM_TTL_MIN) || 30) * 60 * 1000; // handed to Twenty but never confirmed this long -> try again
-// Off by default: the Twenty workflow must have the "Confirm sent" step first, otherwise every mail would be retried as unconfirmed.
-const REQUIRE_CONFIRM = /^(1|true|yes)$/i.test(process.env.MAIL_REQUIRE_CONFIRM || '');
-const MAX_ATTEMPTS = Math.max(1, Number(process.env.MAIL_MAX_ATTEMPTS) || 3);               // ... at most this many times, then "failed"
-// Sending mode: 'twenty' (default: the Twenty workflow sends) or 'direct' (this server sends itself, see mail-smtp.js)
-const MAIL_MODE = String(process.env.MAIL_MODE || 'twenty').toLowerCase();
-const DIRECT = MAIL_MODE === 'direct';
-const CLAIMS = REQUIRE_CONFIRM || DIRECT;  // claim before sending; the send result then decides sent / retry / failed
+const CLAIM_TTL_MS = 30 * 60 * 1000; // a claim (mail being sent) older than this, with no result recorded, is tried again
+const MAX_ATTEMPTS = Math.max(1, Number(process.env.MAIL_MAX_ATTEMPTS) || 3);               // a temporary failure is retried at most this many times, then "failed"
 const RETRY_MIN = [5, 30];                 // minutes to wait after a temporary failure, by attempt
 const TICK_MS = Math.max(5, Number(process.env.MAIL_TICK_SECONDS) || 60) * 1000;
 const ENROLL_GRACE_MS = 1 * HOUR;   // a lead whose sequence start is further in the past than this starts "now"
@@ -47,7 +39,9 @@ const MAX_HTML = 100000;             // characters of sanitized html per e-mail
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 
 module.exports = function init(ctx) {
-  const { DATA_DIR, SITE, twenty, twentyReady, send, readJson, rateLimited, isAdmin, getEvents, saveEvents, images, surveys, helpers: h } = ctx;
+  const { DATA_DIR, SITE, crm, send, readJson, rateLimited, isAdmin, getEvents, saveEvents, images, surveys, helpers: h } = ctx;
+  // true when the general "Đăng ký sự kiện" email (admin "Email chung") is on: the per-event registration mails are then not sent
+  const suppressConfirm = ctx.suppressConfirm || (() => false);
   const now = ctx.now || (() => Date.now());
   const LEDGER = path.join(DATA_DIR, 'email-ledger.jsonl');
   const OPTOUT = path.join(DATA_DIR, 'email-optout.json');
@@ -104,31 +98,24 @@ module.exports = function init(ctx) {
     const emails = {}; for (const e of optOut) emails[e] = true;
     const tmp = OPTOUT + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ emails }, null, 2)); fs.renameSync(tmp, OPTOUT);
   }
-  const secret = () => process.env.SESSION_SECRET || process.env.WORKFLOW_API_KEY || process.env.ADMIN_PASSWORD || 'erasight-unsubscribe';
+  const secret = () => process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD || 'erasight-unsubscribe';
   const sign = (email) => crypto.createHmac('sha256', secret()).update('unsub:' + email).digest('hex').slice(0, 32);
   const b64 = (s) => Buffer.from(s, 'utf8').toString('base64url');
   const unb64 = (s) => { try { return Buffer.from(String(s), 'base64url').toString('utf8'); } catch { return ''; } };
   const unsubUrl = (email) => `${SITE}/huy-dang-ky-email?e=${b64(email)}&t=${sign(email)}`;
 
-  // ---- Leads from Twenty ----------------------------------------------------------
-  const firstArray = (o) => (Array.isArray(o) ? o : o && typeof o === 'object' ? Object.values(o).map(firstArray).find(Boolean) : undefined);
+  // ---- Leads from the CRM ---------------------------------------------------------
   let leadCache = { at: 0, leads: null };
   // a new registration must be seen by the next send round at once, not after the 2-minute cache
   const invalidateLeads = () => { leadCache = { at: 0, leads: null }; };
   async function fetchLeads(force) {
-    if (!twentyReady()) throw fail(503, 'TWENTY_URL / TWENTY_API_KEY chưa được cấu hình');
+    if (!crm.ready()) throw fail(503, 'CRM_URL / CRM_API_KEY chưa được cấu hình');
     if (!force && leadCache.leads && now() - leadCache.at < 120_000) return leadCache.leads;
-    const rows = []; let cursor = null;
-    for (let page = 0; page < 100; page++) {
-      const data = await twenty('GET', `/leads?limit=60${cursor ? `&starting_after=${encodeURIComponent(cursor)}` : ''}`);
-      rows.push(...(firstArray(data) || []));
-      const pi = data.pageInfo || (data.data && data.data.pageInfo);
-      if (!pi || !pi.hasNextPage || !pi.endCursor) break;
-      cursor = pi.endCursor;
-    }
+    // GET /api/leads returns every lead (newest first) in one array
+    const rows = await crm.listLeads();
     const leads = [];
-    for (const l of rows) {
-      const email = String(l.emails && l.emails.primaryEmail || '').trim().toLowerCase();
+    for (const l of Array.isArray(rows) ? rows : []) {
+      const email = String(l.email || '').trim().toLowerCase();
       if (!EMAIL_RE.test(email)) continue;
       leads.push({
         id: l.id, email, name: String(l.name || '').trim().slice(0, 120), created: Date.parse(l.createdAt) || 0,
@@ -153,9 +140,9 @@ module.exports = function init(ctx) {
     return peopleFor(ev, leads).filter((p) => p.registeredAt != null && !p.optOut).map((p) => p.email);
   }
 
-  // Registrations per event, counted from Twenty: EVENT_REGISTRATION leads whose requested item is the event (or one of its old titles).
-  // -> Map(eventId -> count), or null when Twenty cannot be read.
-  async function twentyRegistrationCounts(evs) {
+  // Registrations per event, counted from the CRM: EVENT_REGISTRATION leads whose requested item is the event (or one of its old titles).
+  // -> Map(eventId -> count), or null when the CRM cannot be read.
+  async function registrationCounts(evs) {
     let leads;
     try { leads = await fetchLeads(false); } catch { return null; }
     const out = new Map();
@@ -364,7 +351,7 @@ module.exports = function init(ctx) {
   let testQueue = [];
   let busy = Promise.resolve();
 
-  // Claims everything that is due (ledger written first = at-most-once) and returns it for the Twenty workflow.
+  // Claims everything that is due (ledger written first = at-most-once) and returns the items to send now.
   function dueBatch(freshLeads, cap) {
     const run = async () => {
       const t = now();
@@ -379,34 +366,29 @@ module.exports = function init(ctx) {
       let due = [];
       if (evs.length) {
         const leads = await fetchLeads(!!freshLeads); // throws -> nothing is claimed
+        const general = suppressConfirm();
         for (const ev of evs) {
           const people = audienceFor(ev, leads);
-          for (const en of evaluate(ev, people, t, true)) if (en.status === 'due') due.push(Object.assign(en, { ev }));
+          for (const en of evaluate(ev, people, t, true)) {
+            if (en.status !== 'due') continue;
+            if (general && perRegistrant(en.mail)) continue; // replaced by the general registration email (outbound-mail.js)
+            due.push(Object.assign(en, { ev }));
+          }
         }
       }
       due.sort((a, b) => (PRIO[a.mail.type] - PRIO[b.mail.type]) || (a.planned - b.planned));
       const room = Math.max(0, Math.min(BATCH_MAX, cap == null ? Infinity : cap) - items.length);
       const take = due.slice(0, room);
       for (const en of take) {
-        ledger({ k: CLAIMS ? 'claim' : 'sent', e: en.mail.id, r: en.person.email }); // claimed = being sent; confirmed later (workflow) or by the send result (direct)
+        ledger({ k: 'claim', e: en.mail.id, r: en.person.email }); // claimed = being sent; the send result then records sent / retry / failed
         const r = renderFor(en.ev, en.mail, en.person);
         const item = { to: en.person.email, name: en.person.name || '', subject: r.subject, html: r.html, eventId: en.ev.id, mailId: en.mail.id, ...(testOn(en.ev) ? { testMode: true } : {}) };
         items.push(item);
-        // Direct sending: the team is put in Cc of the registrant's email (one message, tracked per team address)
-        if (perRegistrant(en.mail) && CLAIMS) {
+        // The team is put in Cc of the registrant's email (one message, tracked per team address)
+        if (perRegistrant(en.mail)) {
           const ccKeys = copyAll(en.ev).filter((a) => a !== en.person.email).map((to) => ({ to, key: 'cc:' + to + '>' + en.person.email }))
             .filter((c) => { const cs = state.get(key(en.mail.id, c.key)) || {}; return !(cs.sentAt || pendingNow(cs, t) || failedNow(cs, t)); });
           if (ccKeys.length) { item.cc = ccKeys.map((c) => c.to); item.ccKeys = ccKeys; }
-        }
-        // Twenty sending (one recipient per workflow item): the team gets a separate copy per registrant, each tracked separately
-        if (perRegistrant(en.mail) && !CLAIMS) {
-          for (const to of copyAll(en.ev)) {
-            const ck = 'cc:' + to + '>' + en.person.email;
-            const cs = state.get(key(en.mail.id, ck)) || {};
-            if (cs.sentAt || pendingNow(cs, t) || failedNow(cs, t)) continue;
-            ledger(CLAIMS ? { k: 'claim', e: en.mail.id, r: ck, cc: true } : { k: 'cc', e: en.mail.id, r: ck });
-            items.push({ to, name: 'Erasight', subject: `[ĐĂNG KÝ MỚI] ${en.person.name || en.person.email} · ${r.subject}`, html: r.html, eventId: en.ev.id, mailId: en.mail.id, internalCopy: true, copyOf: en.person.email, ledgerKey: ck });
-          }
         }
       }
       const mailsSent = new Map(); for (const en of take) if (!perRegistrant(en.mail)) mailsSent.set(en.mail.id, en);
@@ -414,7 +396,7 @@ module.exports = function init(ctx) {
         for (const to of copyAll(en.ev)) {
           const cs = state.get(key(en.mail.id, 'cc:' + to)) || {};
           if (cs.sentAt || pendingNow(cs, t) || failedNow(cs, t)) continue;
-          ledger(CLAIMS ? { k: 'claim', e: en.mail.id, r: 'cc:' + to, cc: true } : { k: 'cc', e: en.mail.id, r: 'cc:' + to });
+          ledger({ k: 'claim', e: en.mail.id, r: 'cc:' + to, cc: true });
           const r = renderFor(en.ev, en.mail, { name: 'Erasight', email: to, item: en.ev.title, preview: true });
           items.push({ to, name: 'Erasight', subject: '[BẢN SAO NỘI BỘ] ' + r.subject, html: r.html, eventId: en.ev.id, mailId: en.mail.id, internalCopy: true });
         }
@@ -426,24 +408,7 @@ module.exports = function init(ctx) {
     return p;
   }
 
-  // The Twenty workflow calls this after its "Send email" step succeeded for one item: only now is the mail "sent".
-  async function workflowSent(req, res) {
-    if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
-    if (rateLimited(h.clientIp(req), 'workflow-sent', 600, 60_000)) return send(res, 429, { error: 'Too many requests' });
-    if (!h.workflowAuthorized(req)) return send(res, 401, { error: 'Invalid API key' });
-    const b = await readJson(req, 4096);
-    const mailId = String(b.mailId || ''); const to = String(b.to || '').trim().toLowerCase();
-    if (!/^[a-f0-9]{12}$/.test(mailId) || !EMAIL_RE.test(to)) return send(res, 400, { error: 'mailId / to invalid' });
-    let confirmed = false;
-    const copyOf = String(b.copyOf || '').trim().toLowerCase();
-    for (const r of (copyOf ? ['cc:' + to + '>' + copyOf] : [to, 'cc:' + to])) {
-      const s = state.get(key(mailId, r));
-      if (s && s.claimAt && !s.sentAt) { ledger({ k: 'sent', e: mailId, r }); confirmed = true; }
-    }
-    return send(res, 200, { ok: true, confirmed });
-  }
-
-  // ---- Sending by this server (MAIL_MODE=direct) ----------------------------------------------------------
+  // ---- Sending by this server -----------------------------------------------------------------------------
   // Sending account, configured in .env like the outreach app's Settings:
   //   MAIL_PROVIDER=gmail | outlook  -> that provider's SMTP server, login = MAIL_SMTP_USER, password = app password
   //   MAIL_PROVIDER=custom           -> MAIL_SMTP_HOST / MAIL_SMTP_PORT / MAIL_SMTP_SECURE
@@ -474,14 +439,14 @@ module.exports = function init(ctx) {
     };
   })();
   const SENDLOG = path.join(DATA_DIR, 'send-log.jsonl');   // one line per send attempt (accepted / rejected / retry)
-  const setupInfo = () => ({ mode: MAIL_MODE, provider: SEND.provider || 'direct', ready: SEND.ready, problem: SEND.problem, from: SEND.from, dkim: !!SEND.dkim, relay: SEND.relay ? SEND.relay.host : '', dailyCap: SEND.dailyCap, tickSeconds: TICK_MS / 1000 });
+  const setupInfo = () => ({ provider: SEND.provider || 'direct', ready: SEND.ready, problem: SEND.problem, from: SEND.from, dkim: !!SEND.dkim, relay: SEND.relay ? SEND.relay.host : '', dailyCap: SEND.dailyCap, tickSeconds: TICK_MS / 1000 });
   function logSend(it, status, info) {
     const row = { at: new Date(now()).toISOString(), status, kind: it.test ? 'test' : it.internalCopy ? 'copy' : 'lead',
       eventId: it.eventId, mailId: it.mailId, to: it.to, code: (info && info.code) || 0, msg: String((info && (info.text || info.message)) || '').slice(0, 240) };
     try { fs.appendFileSync(SENDLOG, JSON.stringify(row) + '\n'); } catch (e) { console.error('send log failed:', e.message); }
   }
 
-  // One round: claims what is due (same rules as the workflow), sends each item, records the result.
+  // One round: claims what is due, sends each item, records the result.
   // accepted sends in the last 24 hours (the daily cap, like the outreach app's send cap)
   function sentLast24h() {
     const since = now() - 24 * HOUR; let n = 0;
@@ -494,7 +459,7 @@ module.exports = function init(ctx) {
     return n;
   }
   async function sendRound(freshLeads) {
-    if (!SEND.ready) { console.error('direct mail not sent: ' + (SEND.problem || 'setup incomplete')); return 0; }
+    if (!SEND.ready) { console.error('mail not sent: ' + (SEND.problem || 'setup incomplete')); return 0; }
     const room = SEND.dailyCap - sentLast24h();
     if (room <= 0) return 0; // over the daily cap: the rest waits for tomorrow
     const batch = await dueBatch(freshLeads, room);
@@ -524,14 +489,13 @@ module.exports = function init(ctx) {
   let roundRunning = null; let roundAgain = false; let freshAgain = false;
   // Runs a round now (after a registration: with a fresh lead list, or on the timer). Rounds never overlap.
   function kick(fresh) {
-    if (!DIRECT) return;
     if (roundRunning) { roundAgain = true; freshAgain = freshAgain || !!fresh; return; }
     roundRunning = sendRound(!!fresh).catch((e) => console.error('mail round failed:', e.message)).finally(() => {
       roundRunning = null;
       if (roundAgain) { const f = freshAgain; roundAgain = false; freshAgain = false; kick(f); }
     });
   }
-  if (DIRECT) { const timer = setInterval(kick, TICK_MS); if (timer.unref) timer.unref(); }
+  { const timer = setInterval(kick, TICK_MS); if (timer.unref) timer.unref(); }
 
   // Report for one event: totals and per-email counts from the ledger, daily numbers and failures from the send log.
   function reportFor(ev, days) {
@@ -582,34 +546,16 @@ module.exports = function init(ctx) {
     return { days, setup: setupInfo(), totals, perMail, byDay: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)), failures: failures.slice(0, 100) };
   }
 
-  async function workflowDue(req, res) {
-    if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
-    if (rateLimited(h.clientIp(req), 'workflow-due', 60, 60_000)) return send(res, 429, { error: 'Too many requests' });
-    if (!h.workflowAuthorized(req)) return send(res, 401, { error: 'Invalid API key' });
-    if (DIRECT) return send(res, 200, { ok: true, count: 0, remaining: 0, items: [], mode: 'direct', note: 'Email được gửi trực tiếp từ máy chủ; workflow này không cần gửi nữa.' });
-    try { return send(res, 200, await dueBatch()); } catch (e) {
-      if (e.status) throw e;
-      console.error('due-emails failed:', e.message);
-      return send(res, 502, { ok: false, error: 'Không đọc được danh sách lead từ Twenty', items: [], count: 0, remaining: 0 });
-    }
-  }
-
   // ---- Admin ----------------------------------------------------------------------
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const newId = () => crypto.randomBytes(6).toString('hex');
-
-  function flight(mailId) { // claimed-but-unconfirmed / given-up counts for one mail (lead rows only)
-    const t = now(); let pending = 0; let failed = 0; const pre = mailId + '|';
-    for (const [k, s] of state) { if (!k.startsWith(pre) || s.cc || k.startsWith(pre + 'cc:')) continue; if (pendingNow(s, t)) pending += 1; else if (failedNow(s, t)) failed += 1; }
-    return { pending, failed };
-  }
   function adminMail(ev, m) {
     const seed = seedStartOf(ev);
     const start = h.startMs(ev);
     const c = counts.get(m.id) || { sent: 0, cancel: 0 };
     const o = {
       id: m.id, type: m.type, name: m.name, subject: m.subject, body: m.body, format: m.format === 'html' ? 'html' : 'text', enabled: !!m.enabled,
-      audience: m.audience, sent: c.sent, cancelled: c.cancel, ...flight(m.id), confirm: !!m.confirm,
+      audience: m.audience, sent: c.sent, cancelled: c.cancel, confirm: !!m.confirm,
     };
     if (m.type === 'post_event') {
       const hours = Number(m.timing && m.timing.hours) || 0;
@@ -755,7 +701,7 @@ module.exports = function init(ctx) {
       if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' });
       const q = new URL(req.url, 'http://x').searchParams;
       let people;
-      try { people = peopleFor(ev, await fetchLeads(q.get('fresh') === '1')); } catch (e) { if (e.status) throw e; return send(res, 502, { error: 'Không đọc được danh sách lead từ Twenty' }); }
+      try { people = peopleFor(ev, await fetchLeads(q.get('fresh') === '1')); } catch (e) { if (e.status) throw e; return send(res, 502, { error: 'Không đọc được danh sách lead từ CRM' }); }
       const view = (p) => ({ email: p.email, name: p.name || '', registered: p.registeredAt != null, registeredAt: p.registeredAt ? new Date(p.registeredAt).toISOString() : null, optOut: !!p.optOut, inCrm: true });
       if (q.get('selected') === '1') {
         const byEmail = new Map(people.map((p) => [p.email, p]));
@@ -838,18 +784,18 @@ module.exports = function init(ctx) {
     }
     if (sub === 'recipients') {
       let people;
-      try { people = audienceFor(ev, await fetchLeads(true)); } catch (e) { if (e.status) throw e; return send(res, 502, { error: 'Không đọc được danh sách lead từ Twenty' }); }
+      try { people = audienceFor(ev, await fetchLeads(true)); } catch (e) { if (e.status) throw e; return send(res, 502, { error: 'Không đọc được danh sách lead từ CRM' }); }
       const ens = evaluate(ev, people, now(), false, real).filter((e) => e.mail.id === real.id);
       const by = (s) => ens.filter((e) => e.status === s);
       const sample = ens.filter((e) => e.status === 'due' || e.status === 'wait').slice(0, 8).map((e) => ({ name: e.person.name || '(không tên)', email: e.person.email }));
       return send(res, 200, { eligible: ens.length, sent: by('sent').length, cancelled: by('cancelled').length + by('cancel').length, due: by('due').length, pending: by('pending').length, failed: by('failed').length, waiting: by('wait').length, sample, enabled: !!real.enabled });
     }
-    if (sub === 'sent') { // who the server has handed this mail to, oldest first (ledger order = the order the workflow loops over them)
+    if (sub === 'sent') { // who this mail was sent to (or is being sent to), oldest first (ledger order)
       const t = now(); const pre = mailId + '|'; const rows = [];
       for (const [k, st] of state) {
         if (!k.startsWith(pre)) continue; const em = k.slice(pre.length);
         if (em.startsWith('cc:') || !(st.sentAt || st.claimAt)) continue;
-        rows.push({ email: em, status: st.sentAt ? 'sent' : pendingNow(st, t) ? 'pending' : failedNow(st, t) ? 'failed' : 'unconfirmed', at: new Date(st.sentAt || st.claimAt).toISOString(), attempts: st.attempts || 0 });
+        rows.push({ email: em, status: st.sentAt ? 'sent' : pendingNow(st, t) ? 'pending' : failedNow(st, t) ? 'failed' : 'sending', at: new Date(st.sentAt || st.claimAt).toISOString(), attempts: st.attempts || 0 });
       }
       return send(res, 200, { total: rows.length, recipients: rows });
     }
@@ -871,7 +817,7 @@ module.exports = function init(ctx) {
       if (!EMAIL_RE.test(to)) throw fail(400, 'Email nhận thử không hợp lệ');
       if (testQueue.length >= 20) throw fail(429, 'Đang có quá nhiều email thử chờ gửi');
       testQueue.push({ ev, mail: real, to, name: h.cleanText(b.name, 120) || 'Bạn' });
-      return send(res, 200, { ok: true, note: 'Email thử sẽ được gửi ở lần chạy kế tiếp của workflow trong Twenty (tối đa 15 phút).' });
+      return send(res, 200, { ok: true, note: 'Email thử sẽ được gửi trong vòng vài phút tới.' });
     }
 
     if (req.method === 'PATCH') {
@@ -933,7 +879,7 @@ module.exports = function init(ctx) {
       (async () => { // mirror the flag on the CRM lead(s) so the team can see it; best effort
         try {
           const leads = await fetchLeads(true);
-          for (const l of leads.filter((x) => x.email === email)) await twenty('PATCH', `/leads/${l.id}`, { emailOptOut: true });
+          for (const l of leads.filter((x) => x.email === email)) await crm.patchLead(l.id, { emailOptOut: true });
           leadCache.at = 0;
         } catch (e) { console.error('opt-out mirror failed:', e.message); }
       })();
@@ -952,5 +898,5 @@ module.exports = function init(ctx) {
     try { optOut = new Set(Object.keys(JSON.parse(fs.readFileSync(OPTOUT, 'utf8')).emails || {})); } catch { optOut = new Set(); }
   }
 
-  return { reload, invalidateLeads, invitedFor, participantsFor, twentyRegistrationCounts, kick, sendRound, reportFor, setupInfo, confirmationOn, confirmationInfo, setConfirmation, workflowSent, workflowDue, admin, unsubscribe, image, removeImages, dueBatch, evaluate, peopleFor, audienceFor, _state: state, _counts: counts, _optOut: optOut };
+  return { reload, invalidateLeads, invitedFor, participantsFor, registrationCounts, kick, sendRound, reportFor, setupInfo, confirmationOn, confirmationInfo, setConfirmation, admin, unsubscribe, image, removeImages, dueBatch, evaluate, peopleFor, audienceFor, _state: state, _counts: counts, _optOut: optOut };
 };

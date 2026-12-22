@@ -786,7 +786,14 @@
             <span class="badge" id="sideEventCount">0</span>
           </button>
 
-          <!-- Button 4: Sao lưu & Khôi phục -->
+          <!-- Button 4: Email chung (lead, tải tài liệu, đăng ký sự kiện) -->
+          <button type="button" class="crm-nav-item" id="tabOutboundBtn" data-tab="outbound" role="tab" aria-selected="false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polyline points="22,6 12,13 2,6"></polyline></svg>
+            <span>Email chung</span>
+            <span class="badge" id="sideOutboundCount">0</span>
+          </button>
+
+          <!-- Button 5: Sao lưu & Khôi phục -->
           <button type="button" class="crm-nav-item" id="tabBackupBtn" data-tab="backup" role="tab" aria-selected="false">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
             <span>Sao lưu &amp; Khôi phục</span>
@@ -1185,7 +1192,7 @@
               </div>
 
               <div class="ev-pane em-card" id="emCard" role="tabpanel" aria-labelledby="evTabEmails" hidden>
-                <div class="ev-pane-intro"><p class="em-hint" style="margin:0;">Soạn sẵn email seeding / thông báo cho sự kiện này. Twenty CRM kiểm tra mỗi 15 phút và gửi cho các lead đến hạn (tên và email lấy từ CRM).</p><div id="emEventInfo"></div></div>
+                <div class="ev-pane-intro"><p class="em-hint" style="margin:0;">Soạn sẵn email seeding / thông báo cho sự kiện này. CRM kiểm tra mỗi 15 phút và gửi cho các lead đến hạn (tên và email lấy từ CRM).</p><div id="emEventInfo"></div></div>
           <div id="emBody" hidden>
             <div class="em-test" id="emTest">
               <div class="em-test-head">
@@ -1193,10 +1200,10 @@
                 <span class="em-badge o" id="emTestBadge" hidden></span>
                 <button type="button" class="crm-btn sm" id="emTestRefresh" style="margin-left:auto;">↻ Cập nhật trạng thái</button>
               </div>
-              <p class="em-hint">Khi bật, lịch gửi chạy thật (đúng giờ, tên lấy từ CRM, gửi qua workflow Twenty) nhưng <b>chỉ gửi cho các lead dưới đây</b> — kể cả khi sự kiện còn là bản nháp. Email “ngay khi đăng ký” chỉ gửi cho lead <b>đăng ký sự kiện này sau khi email được tạo</b>: hãy đăng ký trên trang sự kiện bằng email thử.</p>
+              <p class="em-hint">Khi bật, lịch gửi chạy thật (đúng giờ, tên lấy từ CRM, gửi trực tiếp từ máy chủ) nhưng <b>chỉ gửi cho các lead dưới đây</b> — kể cả khi sự kiện còn là bản nháp. Email “ngay khi đăng ký” chỉ gửi cho lead <b>đăng ký sự kiện này sau khi email được tạo</b>: hãy đăng ký trên trang sự kiện bằng email thử.</p>
               <div class="em-testers" id="emTesters"></div>
               <div class="em-lead-pick">
-                <input type="search" id="emLeadQ" placeholder="Thêm lead: tìm theo tên hoặc email trong Twenty, hoặc gõ email rồi Enter" autocomplete="off" aria-label="Tìm lead thử nghiệm" aria-controls="emLeadRes" />
+                <input type="search" id="emLeadQ" placeholder="Thêm lead: tìm theo tên hoặc email trong CRM, hoặc gõ email rồi Enter" autocomplete="off" aria-label="Tìm lead thử nghiệm" aria-controls="emLeadRes" />
                 <div class="em-lead-res" id="emLeadRes" role="listbox" hidden></div>
               </div>
               <div class="em-err" id="emTestErr" hidden></div>
@@ -1323,7 +1330,7 @@
         </div>
 
               <div class="ev-pane" id="evPaneUtm" role="tabpanel" aria-labelledby="evTabUtm" hidden>
-          <p class="form-hint" style="margin:0 0 12px;">Gắn link này vào bài đăng Facebook, TikTok, Zalo hoặc email. Khi người xem đăng ký, nguồn sẽ hiện ở cột “UTM tags” của Lead trong Twenty (chỉ khi họ chấp nhận cookie đo lường).</p>
+          <p class="form-hint" style="margin:0 0 12px;">Gắn link này vào bài đăng Facebook, TikTok, Zalo hoặc email. Khi người xem đăng ký, nguồn sẽ hiện ở cột “UTM tags” của Lead trong CRM (chỉ khi họ chấp nhận cookie đo lường).</p>
           <input type="hidden" id="utmEvent" value="" />
           <div class="em-zone" id="utmNote" style="margin:0 0 12px;" hidden>Sự kiện đang là bản nháp — link chỉ hoạt động sau khi xuất bản.</div>
           <div class="form-group-clean"><label for="utmChannel">Kênh</label><select id="utmChannel">
@@ -1359,14 +1366,14 @@
             <div class="form-group-clean"><label for="emName">Tên nội bộ</label><input type="text" id="emName" maxlength="100" /></div>
             <div id="emSeedF" hidden>
               <div class="em-row2"><div class="form-group-clean"><label for="emOffset">Gửi sau email đầu (giờ)</label><input type="number" id="emOffset" min="1" max="2160" step="1" /><div class="em-calc" id="emCalc"></div></div>
-              <div class="form-group-clean"><label for="emAud">Đối tượng</label><select id="emAud"><option value="all">Tất cả lead trong Twenty</option><option value="registered">Chỉ lead đã đăng ký</option></select></div></div>
+              <div class="form-group-clean"><label for="emAud">Đối tượng</label><select id="emAud"><option value="all">Tất cả lead trong CRM</option><option value="registered">Chỉ lead đã đăng ký</option></select></div></div>
               <label class="em-check" id="emSkipRow"><input type="checkbox" id="emSkip" checked /> Bỏ qua người đã đăng ký sự kiện này</label>
               <label class="em-check"><input type="checkbox" id="emLast" /> <b>★ Đánh dấu là LAST CALL</b> (phải là email cuối của sequence)</label>
             </div>
             <div id="emNotF" hidden>
               <div class="em-row2"><div class="form-group-clean"><label for="emMode">Thời điểm gửi</label><select id="emMode"><option value="on_register">Ngay khi đăng ký</option><option value="before">N giờ trước sự kiện</option><option value="at">Vào giờ cố định</option></select></div>
               <div class="form-group-clean"><label for="emModeV" id="emModeL">Trễ (giờ)</label><input type="number" id="emModeV" /></div></div>
-              <div class="form-group-clean" id="emNotAudRow"><label for="emNotAud">Đối tượng</label><select id="emNotAud"><option value="registered">Người đã đăng ký sự kiện</option><option value="all">Tất cả lead trong Twenty</option></select></div>
+              <div class="form-group-clean" id="emNotAudRow"><label for="emNotAud">Đối tượng</label><select id="emNotAud"><option value="registered">Người đã đăng ký sự kiện</option><option value="all">Tất cả lead trong CRM</option></select></div>
             </div>
             <div id="emPostF" hidden>
               <div class="em-row2"><div class="form-group-clean"><label for="emPostHours">Gửi sau khi sự kiện kết thúc (giờ)</label><input type="number" id="emPostHours" min="0" max="720" value="0" /><div class="form-hint">0 = ngay khi sự kiện kết thúc.</div></div>
@@ -1424,7 +1431,7 @@
             <div class="em-pv"><div class="em-pvs" id="emPvS"></div><iframe class="em-pvf" id="emPvF" title="Xem trước email" sandbox=""></iframe></div>
             <div id="emStatWrap"><div class="em-stat" id="emStat"></div><div class="form-hint" id="emSample"></div></div>
             <div class="form-hint" id="emSize"></div>
-            <div class="form-group-clean" id="emTestRow" style="margin-top:12px;"><label for="emTestTo">Gửi thử tới</label><div style="display:flex;gap:8px;"><input type="email" id="emTestTo" placeholder="ban@email.com" /><button type="button" class="crm-btn sm primary" id="emTestBtn">Gửi thử</button></div><div class="form-hint" style="margin-top:4px;">Email thử được gửi ở lần chạy kế tiếp của workflow trong Twenty (tối đa 15 phút).</div><div class="em-ok" id="emTestOk" hidden></div></div>
+            <div class="form-group-clean" id="emTestRow" style="margin-top:12px;"><label for="emTestTo">Gửi thử tới</label><div style="display:flex;gap:8px;"><input type="email" id="emTestTo" placeholder="ban@email.com" /><button type="button" class="crm-btn sm primary" id="emTestBtn">Gửi thử</button></div><div class="form-hint" style="margin-top:4px;">Email thử được gửi trong vòng vài phút.</div><div class="em-ok" id="emTestOk" hidden></div></div>
             <div class="form-group-clean" id="emResendRow"><label for="emResendTo">Gửi lại cho một người</label><div style="display:flex;gap:8px;"><input type="email" id="emResendTo" placeholder="email người nhận" /><button type="button" class="crm-btn sm" id="emResendBtn">Gửi lại</button></div><div style="margin-top:6px;"><button type="button" class="crm-btn sm danger" id="emResendAll">Đặt lại toàn bộ (gửi lại cho tất cả)</button></div></div>
           </div></div>
           <div class="em-mdf"><button type="button" class="crm-btn sm danger" id="emDel">Xoá email</button><div style="display:flex;gap:8px;"><button type="button" class="crm-btn sm" id="emCancel">Huỷ</button><button type="button" class="crm-btn sm accent" id="emSave">Lưu</button></div></div>
@@ -1434,6 +1441,137 @@
       <!-- ====================================================================
            TAB 4: SAO LƯU & KHÔI PHỤC
            ==================================================================== -->
+      <section class="tab-pane" id="paneOutbound" hidden>
+        <style>
+          .ob-stack { display: flex; flex-direction: column; gap: 18px; }
+          .ob-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+          .ob-grid .full { grid-column: 1 / -1; }
+          .ob-hint { font-size: 12.5px; color: #6b8590; margin: 4px 0 0; line-height: 1.5; }
+          .ob-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+          .ob-status { font-size: 13px; padding: 8px 12px; border-radius: 8px; background: #f3f7f8; color: #0C2A3A; }
+          .ob-status.ok { background: #e8f6ef; color: #17633a; }
+          .ob-status.bad { background: #fdecec; color: #8a1f1f; }
+          .ob-tpl { border: 1px solid #e3ecee; border-radius: 12px; padding: 14px; margin-top: 12px; }
+          .ob-tpl-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+          .ob-tpl-head strong { font-size: 14px; color: #0C2A3A; }
+          .ob-tpl-head label { font-size: 13px; display: flex; gap: 6px; align-items: center; cursor: pointer; }
+          .ob-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+          .ob-chip { font-size: 12px; border: 1px solid #cfe0e3; background: #fff; border-radius: 999px; padding: 3px 9px; cursor: pointer; color: #0C6E70; }
+          .ob-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+          .ob-table th, .ob-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eef3f4; vertical-align: top; }
+          .ob-table th { color: #6b8590; font-weight: 600; }
+          .ob-st { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #eef3f4; }
+          .ob-st.sent { background: #e8f6ef; color: #17633a; }
+          .ob-st.failed { background: #fdecec; color: #8a1f1f; }
+          .ob-st.pending { background: #fff6e0; color: #7a5a00; }
+          @media (max-width: 720px) { .ob-grid { grid-template-columns: 1fr; } }
+        </style>
+        <div class="ob-stack">
+          <!-- Card 1: Sender -->
+          <div class="crm-card">
+            <div class="crm-card-head">
+              <h2><span>1 · Tài khoản gửi email</span></h2>
+              <span class="bk-tag" id="obStatusTag">Chưa cấu hình</span>
+            </div>
+            <p class="ob-hint">Dùng cho mọi email chung: đăng ký khoá học, tải tài liệu và đăng ký sự kiện. Email lịch của từng sự kiện không dùng cấu hình này.</p>
+            <div class="ob-grid" style="margin-top:12px;">
+              <div class="form-group-clean">
+                <label for="obProvider">Nhà cung cấp</label>
+                <select id="obProvider">
+                  <option value="gmail">Gmail (smtp.gmail.com)</option>
+                  <option value="outlook">Outlook / Microsoft 365</option>
+                  <option value="custom">SMTP tuỳ chỉnh</option>
+                </select>
+              </div>
+              <div class="form-group-clean">
+                <label for="obFrom">Địa chỉ người gửi</label>
+                <input type="text" id="obFrom" placeholder="team@erasight.vn" autocomplete="off">
+                <p class="ob-hint" id="obFromHint">Với Gmail/Outlook, phải trùng tài khoản đăng nhập bên dưới.</p>
+              </div>
+              <div class="form-group-clean">
+                <label for="obFromName">Tên hiển thị</label>
+                <input type="text" id="obFromName" placeholder="Erasight Academy" maxlength="80">
+              </div>
+              <div class="form-group-clean">
+                <label for="obUser">Tài khoản đăng nhập SMTP</label>
+                <input type="text" id="obUser" autocomplete="off">
+              </div>
+              <div class="form-group-clean">
+                <label for="obPassword">Mật khẩu / mật khẩu ứng dụng</label>
+                <input type="password" id="obPassword" autocomplete="new-password" placeholder="Để trống để giữ mật khẩu đã lưu">
+                <p class="ob-hint" id="obPassHint">Lưu mã hoá trên máy chủ; không hiển thị lại.</p>
+              </div>
+              <div class="form-group-clean" id="obCustomHost" hidden>
+                <label for="obHost">Máy chủ SMTP</label>
+                <input type="text" id="obHost" placeholder="smtp.example.com">
+              </div>
+              <div class="form-group-clean" id="obCustomPort" hidden>
+                <label for="obPort">Cổng</label>
+                <input type="number" id="obPort" min="1" max="65535" value="587">
+                <label style="display:flex;gap:6px;align-items:center;margin-top:6px;"><input type="checkbox" id="obSecure"> Kết nối TLS ngay (cổng 465)</label>
+              </div>
+            </div>
+            <div class="ob-row">
+              <button type="button" class="crm-btn accent" id="obSaveSettings">Lưu cấu hình gửi</button>
+              <button type="button" class="crm-btn" id="obClearPass">Xoá mật khẩu đã lưu</button>
+            </div>
+            <div class="ob-row">
+              <input type="email" id="obTestTo" placeholder="Gửi thử tới email của bạn" style="flex:1;min-width:220px;padding:8px 10px;border:1px solid #cfe0e3;border-radius:8px;">
+              <button type="button" class="crm-btn teal" id="obTestBtn">Gửi thử</button>
+            </div>
+            <div class="ob-status" id="obMsg" hidden style="margin-top:12px;"></div>
+          </div>
+
+          <!-- Card 2: CC -->
+          <div class="crm-card">
+            <div class="crm-card-head"><h2><span>2 · Danh sách CC</span></h2></div>
+            <p class="ob-hint">Mỗi email gửi đi đều được CC tới các địa chỉ này (trừ chính người nhận). Ngăn cách bằng dấu phẩy hoặc xuống dòng, tối đa 20 địa chỉ.</p>
+            <div class="form-group-clean" style="margin-top:10px;">
+              <textarea id="obCc" rows="3" placeholder="sales@erasight.vn, giaovu@erasight.vn"></textarea>
+            </div>
+            <div class="ob-row">
+              <button type="button" class="crm-btn accent" id="obSaveCc">Lưu danh sách CC</button>
+            </div>
+          </div>
+
+          <!-- Card 3: Templates -->
+          <div class="crm-card">
+            <div class="crm-card-head"><h2><span>3 · Mẫu email</span></h2></div>
+            <p class="ob-hint">Biến dùng được trong tiêu đề và nội dung: {{name}}, {{first_name}}, {{item}}. Riêng email đăng ký sự kiện: {{event_title}}, {{event_date}}, {{event_time}}, {{event_mode}}, {{event_location}}, {{join_link}}. Khi mẫu đăng ký sự kiện được bật, email xác nhận cũ của từng sự kiện sẽ không gửi nữa.</p>
+            <div id="obTemplates"></div>
+          </div>
+
+          <!-- Card 4: Log -->
+          <div class="crm-card">
+            <div class="crm-card-head">
+              <h2><span>4 · Nhật ký gửi</span></h2>
+              <div class="ob-row" style="margin-top:0;">
+                <select id="obLogTpl" aria-label="Lọc theo mẫu">
+                  <option value="">Tất cả mẫu</option>
+                  <option value="lead">Đăng ký khoá học</option>
+                  <option value="material">Tải tài liệu</option>
+                  <option value="event_registration">Đăng ký sự kiện</option>
+                </select>
+                <select id="obLogStatus" aria-label="Lọc theo trạng thái">
+                  <option value="">Mọi trạng thái</option>
+                  <option value="sent">Đã gửi</option>
+                  <option value="pending">Đang chờ</option>
+                  <option value="failed">Thất bại</option>
+                  <option value="unknown">Không rõ</option>
+                </select>
+                <button type="button" class="crm-btn" id="obLogRefresh">↻ Làm mới</button>
+              </div>
+            </div>
+            <div style="overflow-x:auto;">
+              <table class="ob-table">
+                <thead><tr><th>Thời gian</th><th>Mẫu</th><th>Người nhận</th><th>Tiêu đề</th><th>Trạng thái</th></tr></thead>
+                <tbody id="obLogBody"><tr><td colspan="5">Chưa có dữ liệu.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="tab-pane" id="paneBackup" hidden>
         <div class="crm-kpi-grid">
           <div class="crm-kpi-card">
@@ -1673,6 +1811,7 @@
   <script src="assets/js/admin-events.js"></script>
   <script src="assets/js/admin-event-emails.js"></script>
   <script src="assets/js/admin-backup.js"></script>
+  <script src="assets/js/admin-outbound.js"></script>
   <script src="assets/js/admin.js"></script>
 </body>
 </html>

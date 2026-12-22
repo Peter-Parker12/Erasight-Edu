@@ -1,5 +1,5 @@
 // Static file server + enrollment endpoint (no dependencies).
-// POST /api/enroll creates a Lead in Twenty CRM and links it to the chosen course(s).
+// POST /api/enroll creates a Lead in the CRM (crm.js), links it to the chosen course(s), and queues the confirmation email.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -30,8 +30,6 @@ try {
 } catch {}
 
 const PORT = Number(process.env.PORT || 4232);
-const TWENTY_URL = (process.env.TWENTY_URL || '').replace(/\/+$/, '');
-const TWENTY_API_KEY = process.env.TWENTY_API_KEY || '';
 // WordPress REST API base URL (e.g. https://blog.erasight.vn/wp-json/wp/v2)
 const WP_API_URL = (process.env.WP_API_URL || '').replace(/\/+$/, '');
 // Google Tag Manager container (optional, e.g. GTM-ABC1234). Empty = no Google tags at all. The container is NOT loaded
@@ -61,43 +59,20 @@ const MIME = {
   '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 
-// ---- Twenty CRM -----------------------------------------------------------
-async function twenty(method, endpoint, body) {
-  const res = await fetch(`${TWENTY_URL}/rest${endpoint}`, {
-    method,
-    headers: { Authorization: `Bearer ${TWENTY_API_KEY}`, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`Twenty ${method} ${endpoint} -> ${res.status} ${text.slice(0, 300)}`);
-  return text ? JSON.parse(text) : {};
-}
+// ---- CRM (custom Next.js CRM; client in crm.js) ---------------------------
+const crm = require('./crm')({ env: process.env });
 
-// Response shapes differ slightly between Twenty versions; find the first array / id defensively.
-const firstArray = (o) => (Array.isArray(o) ? o : o && typeof o === 'object'
-  ? Object.values(o).map(firstArray).find(Boolean) : undefined);
-const findId = (o) => (o && typeof o === 'object'
-  ? (typeof o.id === 'string' ? o.id : Object.values(o).map(findId).find(Boolean)) : undefined);
-
-// Moodle course id (Twenty course.courseId) -> Twenty course record, cached for 5 minutes.
+// Moodle course id (CRM course.moodleCourseId) -> CRM course { id, name }, cached for 5 minutes.
 let courseCache = { at: 0, map: new Map() };
 async function courseMap() {
   if (Date.now() - courseCache.at < 5 * 60 * 1000 && courseCache.map.size) return courseCache.map;
-  const data = await twenty('GET', '/courses?limit=60');
+  const data = await crm.listCourses();
   const map = new Map();
-  for (const c of firstArray(data) || []) {
-    if (c.courseId != null) map.set(Number(c.courseId), { id: c.id, name: c.name });
+  for (const c of Array.isArray(data) ? data : []) {
+    if (c.moodleCourseId != null) map.set(Number(c.moodleCourseId), { id: c.id, name: c.name });
   }
   courseCache = { at: Date.now(), map };
   return map;
-}
-
-function normalizePhone(raw) {
-  let d = String(raw).replace(/[^\d+]/g, '');
-  if (d.startsWith('+84')) d = d.slice(3);
-  else if (d.startsWith('84') && d.length >= 11) d = d.slice(2);
-  else if (d.startsWith('0')) d = d.slice(1);
-  return { primaryPhoneNumber: d, primaryPhoneCountryCode: 'VN', primaryPhoneCallingCode: '+84' };
 }
 
 async function enroll({ name, phone, email, courses, utm }) {
@@ -106,18 +81,17 @@ async function enroll({ name, phone, email, courses, utm }) {
   if (!picked.length || picked.some((c) => !c)) {
     const err = new Error('Unknown course'); err.status = 400; throw err;
   }
-  // Everything about the registration lives on the Lead itself (the Lead Course junction is gone):
-  // one chip per course in `courseList`, plus the joined names in `requestedItem`.
   const names = picked.map((c) => c.name);
-  const lead = await twenty('POST', '/leads', {
-    name,
-    emails: { primaryEmail: email },
-    phones: normalizePhone(phone),
-    status: 'NEW',
-    courseList: names,
-    ...attribution.leadFields({ type: 'course', requestedItem: names.join(' + '), utm }),
-  });
-  return findId(lead);
+  const item = names.join(' + ');
+  // The lead is created first; no confirmation email is sent if this fails.
+  const lead = await crm.createLead({ name, email, phone, status: 'NEW', ...attribution.leadFields({ type: 'course', requestedItem: item, utm }) });
+  if (!lead || !lead.id) throw new Error('CRM did not return a lead id');
+  // Course links are best effort: the lead exists and gets its email even if one link fails (logged).
+  for (const c of picked) {
+    try { await crm.linkCourse(lead.id, c.id); } catch (e) { console.error('course link failed:', e.message); }
+  }
+  outbound.queue({ template: 'lead', to: email, vars: { name, item }, meta: { leadId: lead.id, courseIds: picked.map((c) => c.id) } });
+  return lead;
 }
 
 // ---- HTTP -----------------------------------------------------------------
@@ -160,7 +134,7 @@ async function handleEnroll(req, res) {
       || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200 || !courses.length || courses.length > 5) {
       return send(res, 400, { ok: false, error: 'Invalid input' });
     }
-    if (!TWENTY_URL || !TWENTY_API_KEY) throw new Error('TWENTY_URL / TWENTY_API_KEY not configured');
+    if (!crm.ready()) throw new Error('CRM_URL / CRM_API_KEY not configured');
     await enroll({ name, phone, email, courses, utm: b.utm });
     send(res, 200, { ok: true });
   } catch (e) {
@@ -328,9 +302,15 @@ const internalOk = (req) => {
   const got = String(req.headers['x-mcp-internal'] || '');
   return got.length === MCP_INTERNAL.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(MCP_INTERNAL));
 };
+// ---- General outgoing email (lead created, material downloaded, event registered) -----
+// Configured in the admin "Email chung" section; see outbound-mail.js. Not the per-event emails (event-mailer.js).
+const outbound = require('./outbound-mail')({
+  DATA_DIR: process.env.DATA_DIR || path.join(__dirname, 'data'), send, readJson,
+  isAdmin: (req) => documents.isAdmin(req), // documents is created just below; called only per request
+});
+
 const documents = require('./documents')({
-  twenty, leadFields: attribution.leadFields, normalizePhone, send, readJson, rateLimited,
-  twentyReady: () => !!(TWENTY_URL && TWENTY_API_KEY), isInternal: internalOk,
+  crm, outbound, leadFields: attribution.leadFields, send, readJson, rateLimited, isInternal: internalOk,
 });
 
 // ---- Showcase library (admin student project uploads) ---------------------
@@ -342,8 +322,7 @@ const showcases = require('./showcases')({
 // The MCP server (mcp.js) calls the events admin API over loopback with a random per-process secret, accepted here as "admin".
 const eventsAdmin = (req) => internalOk(req) || documents.isAdmin(req);
 const events = require('./events')({
-  ROOT, SITE_URL, finalize: stampAssets, respond, twenty, normalizePhone, send, readJson, rateLimited,
-  twentyReady: () => !!(TWENTY_URL && TWENTY_API_KEY), isAdmin: eventsAdmin,
+  ROOT, SITE_URL, finalize: stampAssets, respond, crm, outbound, send, readJson, rateLimited, isAdmin: eventsAdmin,
 });
 
 // ---- Link shortener for UTM links (/s/<code> -> destination with its utm_* tags; admin API under /api/admin/short-links) ----
@@ -367,8 +346,9 @@ http.createServer((req, res) => {
   if (pathname.startsWith('/s/') || pathname === '/api/admin/short-links' || pathname.startsWith('/api/admin/short-links/')) return shortLinks.handle(req, res, pathname);
   if (pathname.startsWith('/api/showcases') || pathname.startsWith('/api/admin/showcases')) return showcases.handle(req, res, pathname);
   if (pathname.startsWith('/khao-sat/') || pathname.startsWith('/api/survey/') || pathname.startsWith('/api/admin/surveys')) return events.handle(req, res, pathname);
-  if (pathname.startsWith('/api/events') || pathname.startsWith('/api/email-images/') || pathname.startsWith('/api/admin/events') || pathname.startsWith('/api/workflow/') || pathname === '/huy-dang-ky-email') return events.handle(req, res, pathname);
+  if (pathname.startsWith('/api/events') || pathname.startsWith('/api/email-images/') || pathname.startsWith('/api/admin/events') || pathname === '/huy-dang-ky-email') return events.handle(req, res, pathname);
   if (pathname === '/api/admin/backup' || pathname.startsWith('/api/admin/backup/')) return backup.handle(req, res, pathname);
+  if (pathname.startsWith('/api/admin/outbound')) return outbound.handle(req, res, pathname);
   if (pathname.startsWith('/api/documents') || pathname.startsWith('/api/admin')) return documents.handle(req, res, pathname);
   if (pathname === '/api/enroll' && req.method === 'POST') return handleEnroll(req, res);
   if (pathname === '/api/blog-config' && req.method === 'GET') return send(res, 200, { tag: WP_POST_TAG });
